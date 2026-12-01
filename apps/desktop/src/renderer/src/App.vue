@@ -244,6 +244,19 @@ onMounted(() => {
             </svg>
             <span>搜索</span>
           </router-link>
+          <router-link class="app-action" to="/devices" aria-label="设备">
+            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+              <path
+                d="M4 7.5h16v11H4zM8 18.5v2M16 18.5v2M8 11h8"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span>设备</span>
+          </router-link>
           <span v-if="!auth.isLoggedIn" class="local-badge">本地模式</span>
           <router-link v-if="!auth.isLoggedIn" class="login-button" to="/login">
             登录网易云

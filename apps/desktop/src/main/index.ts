@@ -65,7 +65,6 @@ function startCore(): Promise<CoreRuntime> {
     const child = spawn(process.env.MMIX_NODE_BINARY ?? 'node', [entry], {
       env: {
         ...process.env,
-        MMIX_CORE_HOST: '127.0.0.1',
         MMIX_CORE_PORT: '0',
         MMIX_CORE_TOKEN: token,
         MMIX_MASTER_KEY: loadMasterKey(),

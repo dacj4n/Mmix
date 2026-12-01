@@ -14,6 +14,7 @@ const child = spawn(process.execPath, [entry], {
     MMIX_CORE_PORT: '0',
     MMIX_CORE_TOKEN: token,
     MMIX_MASTER_KEY: 'smoke-master-key-at-least-16-characters',
+    MMIX_MEDIA_HOST: '127.0.0.1',
     MMIX_DATA_DIR: dataDir,
     MMIX_DB_PATH: join(dataDir, 'mmix.db'),
     MMIX_ALLOWED_ORIGINS: 'http://localhost:5173',
@@ -25,13 +26,27 @@ const child = spawn(process.execPath, [entry], {
 
 let buffer = '';
 let finished = false;
+let removed = false;
+
+function removeDataDir() {
+  if (removed) {
+    return;
+  }
+  try {
+    rmSync(dataDir, { recursive: true, force: true });
+    removed = true;
+  } catch {
+    setTimeout(removeDataDir, 100);
+  }
+}
 
 function cleanup() {
   if (!finished) {
     finished = true;
     clearTimeout(timeout);
     child.kill();
-    rmSync(dataDir, { recursive: true, force: true });
+    child.once('exit', removeDataDir);
+    setTimeout(removeDataDir, 1500);
   }
 }
 

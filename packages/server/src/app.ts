@@ -8,13 +8,17 @@ import { createLocalTokenGuard } from './auth.js';
 import type { CoreConfig } from './config.js';
 import { SecretBox } from './crypto/secret-box.js';
 import { authRoutes } from './routes/auth.js';
+import { deviceRoutes, xiaomiRoutes } from './routes/device.js';
 import { libraryRoutes } from './routes/library.js';
 import { mediaRoutes } from './routes/media.js';
 import { playerRoutes } from './routes/player.js';
+import { testToneRoutes } from './routes/test-media.js';
 import { AuthService } from './services/auth-service.js';
+import { DeviceService } from './services/device-service.js';
 import { LibraryService } from './services/library-service.js';
 import { MediaGateway } from './services/media-gateway.js';
 import { PlaybackService } from './services/playback-service.js';
+import { XiaomiAuthService } from './services/xiaomi-auth-service.js';
 
 export type CoreServer = {
   app: FastifyInstance;
@@ -31,13 +35,23 @@ export async function buildServer(config: CoreConfig): Promise<CoreServer> {
   const library = new LibraryService(database, provider, auth);
   const media = new MediaGateway(database, secretBox, config.mediaSecret);
   const playback = new PlaybackService(database, provider, auth, library, media);
+  const xiaomi = new XiaomiAuthService(database, secretBox);
+  const devices = new DeviceService(database, xiaomi, config);
   const guard = createLocalTokenGuard(config.token);
 
   const app = Fastify({
     routerOptions: { maxParamLength: 2048 },
     logger: {
       level: process.env.MMIX_LOG_LEVEL ?? 'info',
-      redact: ['req.headers.authorization', 'req.headers.cookie', '*.token', '*.cookie'],
+      redact: [
+        'req.headers.authorization',
+        'req.headers.cookie',
+        '*.token',
+        '*.cookie',
+        '*.serviceToken',
+        '*.ssecurity',
+        '*.passToken',
+      ],
     },
   });
 
@@ -70,11 +84,14 @@ export async function buildServer(config: CoreConfig): Promise<CoreServer> {
   await app.register(websocket);
 
   await app.register(mediaRoutes(media));
+  await app.register(testToneRoutes(config.mediaSecret));
 
   await app.register(
     async (api) => {
       api.addHook('preHandler', guard);
       await api.register(authRoutes(auth));
+      await api.register(xiaomiRoutes(xiaomi));
+      await api.register(deviceRoutes(devices));
       await api.register(libraryRoutes(library));
       await api.register(playerRoutes(playback, library));
     },

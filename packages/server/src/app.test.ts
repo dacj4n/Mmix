@@ -9,6 +9,8 @@ const config: CoreConfig = {
   token: 'test-token-at-least-16-characters',
   masterKey: 'test-master-key-at-least-16-characters',
   mediaSecret: 'test-media-secret-at-least-16',
+  mediaHost: '127.0.0.1',
+  mediaPort: 0,
   dbPath: ':memory:',
   dataDir: process.cwd(),
   allowedOrigins: ['http://localhost:5173'],
@@ -55,6 +57,31 @@ describe('core service', () => {
 
     expect(response.statusCode).toBe(204);
     expect(response.headers['access-control-allow-origin']).toBe('http://localhost:5173');
+  });
+
+  it('returns device and media gateway status', async () => {
+    server = await buildServer(config);
+    const headers = { authorization: `Bearer ${config.token}` };
+
+    const devices = await server.app.inject({
+      method: 'GET',
+      url: '/api/v1/devices',
+      headers,
+    });
+    expect(devices.statusCode).toBe(200);
+    expect(devices.json()).toEqual({ devices: [] });
+
+    const media = await server.app.inject({
+      method: 'GET',
+      url: '/api/v1/media/config',
+      headers,
+    });
+    expect(media.statusCode).toBe(200);
+    expect(media.json()).toMatchObject({
+      host: '127.0.0.1',
+      port: 12860,
+      baseUrl: 'http://127.0.0.1:12860',
+    });
   });
 
   it('accepts long media tokens and rejects invalid signatures', async () => {

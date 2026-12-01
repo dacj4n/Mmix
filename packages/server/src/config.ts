@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 export type CoreConfig = {
@@ -6,6 +7,8 @@ export type CoreConfig = {
   token: string;
   masterKey: string;
   mediaSecret: string;
+  mediaHost: string;
+  mediaPort: number;
   dbPath: string;
   dataDir: string;
   allowedOrigins: string[];
@@ -38,17 +41,33 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CoreConfig {
 
   const dataDir = resolve(env.MMIX_DATA_DIR ?? join(process.cwd(), 'data'));
   const dbPath = env.MMIX_DB_PATH ?? join(dataDir, 'mmix.db');
+  const mediaConfigPath = join(dataDir, 'media-config.json');
+  let persistedMedia: { host?: string; port?: number } = {};
+  if (existsSync(mediaConfigPath)) {
+    try {
+      persistedMedia = JSON.parse(readFileSync(mediaConfigPath, 'utf8')) as {
+        host?: string;
+        port?: number;
+      };
+    } catch {
+      persistedMedia = {};
+    }
+  }
   const allowedOrigins = (env.MMIX_ALLOWED_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173')
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean);
+  const mediaHost = env.MMIX_MEDIA_HOST ?? persistedMedia.host ?? '127.0.0.1';
+  const isLoopbackMedia = mediaHost === '127.0.0.1' || mediaHost === 'localhost';
 
   return {
-    host: env.MMIX_CORE_HOST ?? '127.0.0.1',
-    port: parsePort(env.MMIX_CORE_PORT),
+    host: env.MMIX_CORE_HOST ?? (isLoopbackMedia ? '127.0.0.1' : '0.0.0.0'),
+    port: parsePort(env.MMIX_CORE_PORT) || persistedMedia.port || 0,
     token,
     masterKey,
     mediaSecret: env.MMIX_MEDIA_SECRET ?? token,
+    mediaHost,
+    mediaPort: env.MMIX_MEDIA_PORT ? parsePort(env.MMIX_MEDIA_PORT) : (persistedMedia.port ?? 0),
     dbPath,
     dataDir,
     allowedOrigins,

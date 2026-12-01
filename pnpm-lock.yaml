@@ -287,6 +287,22 @@ importers:
         specifier: ^3.0.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.7)(jiti@2.7.0)(supports-color@7.2.0)(tsx@4.23.15)
 
+  packages/device-miot:
+    dependencies:
+      '@mmix/core':
+        specifier: workspace:*
+        version: link:../core
+      '@mmix/device-sdk':
+        specifier: workspace:*
+        version: link:../device-sdk
+    devDependencies:
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.7)(jiti@2.7.0)(supports-color@7.2.0)(tsx@4.23.15)
+
   packages/device-sdk:
     dependencies:
       '@mmix/core':
@@ -349,6 +365,9 @@ importers:
 
   packages/server:
     dependencies:
+      '@breezystack/lamejs':
+        specifier: ^1.2.7
+        version: 1.2.7
       '@fastify/cors':
         specifier: ^10.0.1
         version: 10.1.0
@@ -361,6 +380,12 @@ importers:
       '@mmix/database':
         specifier: workspace:*
         version: link:../database
+      '@mmix/device-miot':
+        specifier: workspace:*
+        version: link:../device-miot
+      '@mmix/device-sdk':
+        specifier: workspace:*
+        version: link:../device-sdk
       '@mmix/media-gateway':
         specifier: workspace:*
         version: link:../media-gateway
@@ -474,6 +499,9 @@ packages:
   '@babel/types@7.29.15':
     resolution: {integrity: sha512-/XKpKDakL//LZ66bq1XsZOswuqeI5MZqPLDu18o3XdkU1fNJ7bdPtzgnc4ZNS+bBGHV0FJG8jjb8SwcC3nNVQQ==}
     engines: {node: '>=6.9.0'}
+
+  '@breezystack/lamejs@1.2.7':
+    resolution: {integrity: sha512-6wc7ck65ctA75Hq7FYHTtTvGnYs6msgdxiSUICQ+A01nVOWg6rqouZB8IdyteRlfpYYiFovkf67dIeOgWIUzTA==}
 
   '@css-render/plugin-bem@0.15.14':
     resolution: {integrity: sha512-QK513CJ7yEQxm/P3EwsI+d+ha8kSOcjGvD6SevM41neEMxdULE+18iuQK6tEChAWMOQNQPLG/Rw3Khb69r5neg==}
@@ -4010,6 +4038,8 @@ snapshots:
     dependencies:
       '@babel/helper-string-parser': 7.29.15
       '@babel/helper-validator-identifier': 7.29.7
+
+  '@breezystack/lamejs@1.2.7': {}
 
   '@css-render/plugin-bem@0.15.14(css-render@0.15.14)':
     dependencies:

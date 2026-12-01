@@ -12,6 +12,10 @@ async function main(): Promise<void> {
     throw new Error('core service did not bind to a TCP port');
   }
 
+  if (config.mediaPort === 0) {
+    config.mediaPort = address.port;
+  }
+
   process.stdout.write(`MMIX_CORE_READY ${JSON.stringify({ port: address.port })}\n`);
 
   const shutdown = async (signal: string): Promise<void> => {

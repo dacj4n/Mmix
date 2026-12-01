@@ -75,6 +75,7 @@ export type Page<T> = {
 };
 
 export type PlayMode = 'order' | 'loop' | 'random' | 'single';
+export type LoginStatus = 'waiting' | 'scanned' | 'confirmed' | 'expired' | 'error';
 
 export type PlaybackSession = {
   id: string;
@@ -400,4 +401,145 @@ export function sendProgress(
   positionMs: number,
 ): Promise<{ ok: true }> {
   return jsonRequest('/api/v1/player/progress', 'POST', { sessionId, revision, positionMs });
+}
+
+export type XiaomiQrChallenge = {
+  sessionId: string;
+  imageUrl: string;
+  loginUrl?: string;
+};
+
+export type XiaomiStatus = {
+  loggedIn: boolean;
+  userId?: string;
+  expiresAt?: string;
+};
+
+export type DeviceCapabilities = {
+  playUrl: boolean;
+  playMusicApi: boolean;
+  pause: boolean;
+  resume: boolean;
+  stop: boolean;
+  seek: boolean;
+  volume: boolean;
+  playMode: boolean;
+  speed: boolean;
+};
+
+export type DeviceView = {
+  id: string;
+  provider: 'miot';
+  providerDeviceId: string;
+  name: string;
+  model?: string;
+  accountId: string;
+  online: boolean;
+  capabilities: DeviceCapabilities;
+  lastSeenAt?: string;
+};
+
+export type DeviceStatusView = {
+  deviceId: string;
+  online: boolean;
+  state: 'idle' | 'playing' | 'paused' | 'buffering' | 'stopped' | 'error';
+  positionMs?: number;
+  durationMs?: number;
+  volume?: number;
+  errorMessage?: string;
+};
+
+export type MediaConfig = {
+  host: string;
+  port: number;
+  baseUrl: string;
+};
+
+export type NetworkInterface = {
+  name: string;
+  address: string;
+};
+
+export function createXiaomiQr(): Promise<XiaomiQrChallenge> {
+  return jsonRequest('/api/v1/auth/xiaomi/qr', 'POST', {});
+}
+
+export function pollXiaomiQr(
+  sessionId: string,
+): Promise<{ status: LoginStatus; message?: string }> {
+  return request(`/api/v1/auth/xiaomi/qr/${encodeURIComponent(sessionId)}`);
+}
+
+export function getXiaomiStatus(): Promise<XiaomiStatus> {
+  return request('/api/v1/auth/xiaomi/status');
+}
+
+export function logoutXiaomi(): Promise<{ ok: true }> {
+  return jsonRequest('/api/v1/auth/xiaomi/logout', 'POST', {});
+}
+
+export function listDevices(): Promise<{ devices: DeviceView[] }> {
+  return request('/api/v1/devices');
+}
+
+export function refreshDevices(): Promise<{ devices: DeviceView[] }> {
+  return jsonRequest('/api/v1/devices/refresh', 'POST', {});
+}
+
+export function getDeviceStatus(deviceId: string): Promise<DeviceStatusView> {
+  return request(`/api/v1/devices/${encodeURIComponent(deviceId)}/status`);
+}
+
+export function getMediaConfig(): Promise<MediaConfig> {
+  return request('/api/v1/media/config');
+}
+
+export function getNetworkInterfaces(): Promise<{ interfaces: NetworkInterface[] }> {
+  return request('/api/v1/network/interfaces');
+}
+
+export function updateMediaConfig(host: string, port?: number): Promise<MediaConfig> {
+  return jsonRequest('/api/v1/media/config', 'POST', {
+    host,
+    ...(port === undefined ? {} : { port }),
+  });
+}
+
+export function testPlayDevice(deviceId: string): Promise<{ url: string }> {
+  return jsonRequest(`/api/v1/devices/${encodeURIComponent(deviceId)}/test-play`, 'POST', {});
+}
+
+export function stopDevice(deviceId: string): Promise<{ ok: true }> {
+  return jsonRequest(`/api/v1/devices/${encodeURIComponent(deviceId)}/stop`, 'POST', {});
+}
+
+export type MinaDeviceInfo = {
+  deviceID: string;
+  name?: string;
+  alias?: string;
+  model?: string;
+  hardware?: string;
+  presence?: string | number | boolean;
+  miotDID?: string;
+  [key: string]: unknown;
+};
+
+export function getDeviceInfo(deviceId: string): Promise<{ device: MinaDeviceInfo | null }> {
+  return request(`/api/v1/devices/${encodeURIComponent(deviceId)}/info`);
+}
+
+export function setDeviceVolume(deviceId: string, volume: number): Promise<{ volume: number }> {
+  return jsonRequest(`/api/v1/devices/${encodeURIComponent(deviceId)}/volume`, 'POST', { volume });
+}
+
+export function playDevice(deviceId: string): Promise<{ ok: true }> {
+  return jsonRequest(`/api/v1/devices/${encodeURIComponent(deviceId)}/play`, 'POST', {});
+}
+
+export function pauseDevice(deviceId: string): Promise<{ ok: true }> {
+  return jsonRequest(`/api/v1/devices/${encodeURIComponent(deviceId)}/pause`, 'POST', {});
+}
+
+export function getLastDeviceResponse(): Promise<{ response: unknown }> {
+  return request('/api/v1/devices/last-response');
 }
