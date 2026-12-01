@@ -244,6 +244,19 @@ onMounted(() => {
             </svg>
             <span>搜索</span>
           </router-link>
+          <router-link class="app-action" to="/local-music" aria-label="本地音乐">
+            <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+              <path
+                d="M5 4.5h14v15H5zM9 4.5v15M12 9h4M12 13h4"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span>本地音乐</span>
+          </router-link>
           <router-link class="app-action" to="/devices" aria-label="设备">
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
               <path

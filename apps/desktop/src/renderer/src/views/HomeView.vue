@@ -162,7 +162,7 @@ onMounted(() => {
         <span class="quick-arrow">→</span>
       </router-link>
 
-      <div class="quick-card is-muted">
+      <router-link class="quick-card" to="/local-music">
         <span class="quick-icon">
           <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
             <path
@@ -177,10 +177,10 @@ onMounted(() => {
         </span>
         <span class="quick-copy">
           <strong>本地音乐</strong>
-          <small>文件夹扫描将在 M2 接入</small>
+          <small>扫描本地文件夹并播放</small>
         </span>
-        <span class="quick-tag">M2</span>
-      </div>
+        <span class="quick-arrow">→</span>
+      </router-link>
     </section>
 
     <section v-if="isLoggedIn" class="playlists-section">

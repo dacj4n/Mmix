@@ -3,6 +3,7 @@ import { asc, desc, eq, ne } from 'drizzle-orm';
 import { AppError, type PlayMode, type PlaybackTarget, type Track } from '@mmix/core';
 import { schema, type DatabaseHandle } from '@mmix/database';
 import { MI_DEFAULT_VOLUME } from '@mmix/device-miot';
+import type { LocalLibraryService } from '@mmix/local-library';
 import type { NeteaseProvider } from '@mmix/provider-netease';
 import type { AuthService } from './auth-service.js';
 import type { DeviceService } from './device-service.js';
@@ -75,6 +76,7 @@ export class PlaybackService {
     private readonly library: LibraryService,
     private readonly mediaGateway: MediaGateway,
     private readonly devices: DeviceService,
+    private readonly localLibrary: LocalLibraryService,
   ) {}
 
   async playTrack(
@@ -321,20 +323,15 @@ export class PlaybackService {
 
     const queue = this.getQueueRow(session.queueId);
     const track = await this.library.getTrack(session.trackId);
-    this.auth.requireAccount();
+    if (track.provider !== 'local') {
+      this.auth.requireAccount();
+    }
 
     if (session.targetType === 'device' && session.deviceId) {
       void this.devices.command(session.deviceId, 'stop').catch(() => undefined);
     }
 
-    const stream = await this.provider.resolveStream(track.providerTrackId, {
-      quality: 'standard',
-    });
-    const token = this.mediaGateway.createGrant({
-      sessionId,
-      trackId: track.id,
-      stream,
-    });
+    const token = await this.resolveStreamToken(sessionId, track);
     const mediaPath = `/media/${token}`;
     const position = Math.max(0, Math.round(positionMs));
     const nextVolume = Math.min(
@@ -467,7 +464,9 @@ export class PlaybackService {
     }
 
     const track = await this.library.getTrack(item.trackId);
-    this.auth.requireAccount();
+    if (track.provider !== 'local') {
+      this.auth.requireAccount();
+    }
 
     const sessionId = randomUUID();
     const now = new Date().toISOString();
@@ -498,14 +497,7 @@ export class PlaybackService {
       .run();
 
     try {
-      const stream = await this.provider.resolveStream(track.providerTrackId, {
-        quality: 'standard',
-      });
-      const token = this.mediaGateway.createGrant({
-        sessionId,
-        trackId: track.id,
-        stream,
-      });
+      const token = await this.resolveStreamToken(sessionId, track);
       const mediaPath = `/media/${token}`;
 
       if (target.type === 'device') {
@@ -667,6 +659,26 @@ export class PlaybackService {
       .run();
 
     return this.mapSession({ ...session, state, revision: revision + 1 });
+  }
+
+  private async resolveStreamToken(sessionId: string, track: Track): Promise<string> {
+    if (track.provider === 'local') {
+      const record = this.localLibrary.getLocalFile(track.id);
+      if (!record) {
+        throw new AppError('LOCAL_FILE_MISSING', '本地文件不存在或已被移除', 404);
+      }
+      return this.mediaGateway.createLocalGrant({
+        sessionId,
+        trackId: track.id,
+        localFileId: record.id,
+        mimeType: record.format,
+      });
+    }
+
+    const stream = await this.provider.resolveStream(track.providerTrackId, {
+      quality: 'standard',
+    });
+    return this.mediaGateway.createGrant({ sessionId, trackId: track.id, stream });
   }
 
   private async castDeviceAt(session: SessionRow, positionMs: number): Promise<void> {

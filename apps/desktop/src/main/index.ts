@@ -70,6 +70,7 @@ function startCore(): Promise<CoreRuntime> {
         MMIX_MASTER_KEY: loadMasterKey(),
         MMIX_DATA_DIR: app.getPath('userData'),
         MMIX_DB_PATH: join(app.getPath('userData'), 'mmix.db'),
+        MMIX_MUSIC_DIR: app.getPath('music'),
         MMIX_ALLOWED_ORIGINS: `${rendererOrigin},http://127.0.0.1:5173,null`,
         MMIX_VERSION: app.getVersion(),
       },
@@ -182,6 +183,14 @@ function registerIpc(): void {
     platform: process.platform,
     isPackaged: app.isPackaged,
   }));
+
+  ipcMain.handle('mmix:pick-local-folder', async () => {
+    const result = await dialog.showOpenDialog({
+      properties: ['openDirectory'],
+      title: '选择本地音乐文件夹',
+    });
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  });
 
   ipcMain.handle('mmix:window-minimize', (event) => {
     BrowserWindow.fromWebContents(event.sender)?.minimize();

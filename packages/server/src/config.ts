@@ -11,6 +11,7 @@ export type CoreConfig = {
   mediaPort: number;
   dbPath: string;
   dataDir: string;
+  musicDir: string;
   allowedOrigins: string[];
   version: string;
 };
@@ -70,6 +71,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CoreConfig {
     mediaPort: env.MMIX_MEDIA_PORT ? parsePort(env.MMIX_MEDIA_PORT) : (persistedMedia.port ?? 0),
     dbPath,
     dataDir,
+    musicDir:
+      env.MMIX_MUSIC_DIR ?? join(process.env.USERPROFILE ?? process.env.HOME ?? dataDir, 'Music'),
     allowedOrigins,
     version: env.MMIX_VERSION ?? '0.1.0',
   };

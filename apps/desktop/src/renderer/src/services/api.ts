@@ -567,3 +567,68 @@ export function pauseDevice(deviceId: string): Promise<{ ok: true }> {
 export function getLastDeviceResponse(): Promise<{ response: unknown }> {
   return request('/api/v1/devices/last-response');
 }
+
+export type LocalFolder = {
+  id: string;
+  path: string;
+  isDefault: boolean;
+  enabled: boolean;
+  scanStatus: string;
+  lastScanAt?: string;
+  errorMessage?: string;
+};
+
+export type LocalTrack = Track & {
+  localFileId: string;
+  rootId: string;
+  hasCover: boolean;
+  missing: boolean;
+  fileName: string;
+};
+
+export type LocalScanStatus = {
+  running: boolean;
+  scanned: number;
+  total: number;
+  currentRoot?: string;
+  lastError?: string;
+  finishedAt?: string;
+};
+
+export type LocalPlaylist = {
+  id: string;
+  title: string;
+  count: number;
+};
+
+export function listLocalFolders(): Promise<{ folders: LocalFolder[] }> {
+  return request('/api/v1/local/folders');
+}
+
+export function addLocalFolder(path: string, isDefault = false): Promise<LocalFolder> {
+  return jsonRequest('/api/v1/local/folders', 'POST', { path, isDefault });
+}
+
+export function removeLocalFolder(id: string): Promise<{ ok: true }> {
+  return jsonRequest(`/api/v1/local/folders/${encodeURIComponent(id)}`, 'DELETE', {});
+}
+
+export function scanLocalFolders(): Promise<LocalScanStatus> {
+  return jsonRequest('/api/v1/local/scan', 'POST', {});
+}
+
+export function getLocalScanStatus(): Promise<LocalScanStatus> {
+  return request('/api/v1/local/scan/status');
+}
+
+export function listLocalTracks(query?: string, limit = 2000): Promise<{ tracks: LocalTrack[] }> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (query) {
+    params.set('query', query);
+  }
+  return request(`/api/v1/local/tracks?${params.toString()}`);
+}
+
+export function listLocalPlaylists(): Promise<{ playlists: LocalPlaylist[] }> {
+  return request('/api/v1/local/playlists');
+}

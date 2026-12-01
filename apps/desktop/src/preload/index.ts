@@ -13,6 +13,7 @@ const api = {
       platform: string;
       isPackaged: boolean;
     }>,
+  pickLocalFolder: () => ipcRenderer.invoke('mmix:pick-local-folder') as Promise<string | null>,
   windowControls: {
     minimize: () => ipcRenderer.invoke('mmix:window-minimize') as Promise<void>,
     toggleMaximize: () => ipcRenderer.invoke('mmix:window-toggle-maximize') as Promise<boolean>,

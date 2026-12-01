@@ -1,4 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { schema } from '@mmix/database';
 import type { CoreServer } from './app.js';
 import { buildServer } from './app.js';
 import type { CoreConfig } from './config.js';
@@ -13,6 +17,7 @@ const config: CoreConfig = {
   mediaPort: 0,
   dbPath: ':memory:',
   dataDir: process.cwd(),
+  musicDir: process.cwd(),
   allowedOrigins: ['http://localhost:5173'],
   version: '0.1.0-test',
 };
@@ -82,6 +87,91 @@ describe('core service', () => {
       port: 12860,
       baseUrl: 'http://127.0.0.1:12860',
     });
+  });
+
+  it('plays a local track without a NetEase account', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mmix-local-play-'));
+    const filePath = join(dir, 'song.mp3');
+    writeFileSync(filePath, Buffer.from('ID3'));
+
+    try {
+      server = await buildServer(config);
+      const now = new Date().toISOString();
+      const rootId = 'test-root';
+      const trackId = 'test-local-track';
+
+      server.database.db
+        .insert(schema.localScanRoots)
+        .values({
+          id: rootId,
+          path: dir,
+          isDefault: 0,
+          enabled: 1,
+          scanStatus: 'done',
+          lastScanAt: now,
+          errorMessage: null,
+          createdAt: now,
+        })
+        .run();
+      server.database.db
+        .insert(schema.tracks)
+        .values({
+          id: trackId,
+          provider: 'local',
+          providerTrackId: trackId,
+          title: '本地测试歌曲',
+          artistsJson: JSON.stringify(['本地歌手']),
+          album: null,
+          durationMs: 1000,
+          coverUrl: null,
+          playable: 1,
+          rawJson: null,
+          updatedAt: now,
+          createdAt: now,
+        })
+        .run();
+      server.database.db
+        .insert(schema.localFiles)
+        .values({
+          id: 'test-local-file',
+          trackId,
+          rootId,
+          relativePath: 'song.mp3',
+          absolutePath: filePath,
+          fileName: 'song.mp3',
+          extension: 'mp3',
+          sizeBytes: 3,
+          mtimeMs: Date.now(),
+          format: 'MP3',
+          bitrate: null,
+          sampleRate: null,
+          channels: null,
+          coverCachePath: null,
+          missing: 0,
+          lastSeenAt: now,
+          createdAt: now,
+        })
+        .run();
+
+      const response = await server.app.inject({
+        method: 'POST',
+        url: '/api/v1/player/queue/play',
+        headers: { authorization: `Bearer ${config.token}` },
+        payload: {
+          source: { type: 'tracks', trackIds: [trackId], title: '本地测试' },
+          target: { type: 'local' },
+          startIndex: 0,
+        },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        session: { targetType: 'local' },
+        track: { id: trackId, provider: 'local' },
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('accepts long media tokens and rejects invalid signatures', async () => {

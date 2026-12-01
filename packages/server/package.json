@@ -24,6 +24,7 @@
     "@mmix/database": "workspace:*",
     "@mmix/device-miot": "workspace:*",
     "@mmix/device-sdk": "workspace:*",
+    "@mmix/local-library": "workspace:*",
     "@mmix/media-gateway": "workspace:*",
     "@mmix/provider-netease": "workspace:*",
     "@mmix/provider-sdk": "workspace:*",

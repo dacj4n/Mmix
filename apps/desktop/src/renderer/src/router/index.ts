@@ -2,6 +2,7 @@ import { createRouter, createWebHashHistory } from 'vue-router';
 import DeviceView from '../views/DeviceView.vue';
 import FavoritesView from '../views/FavoritesView.vue';
 import HomeView from '../views/HomeView.vue';
+import LocalMusicView from '../views/LocalMusicView.vue';
 import LoginView from '../views/LoginView.vue';
 import PlaylistView from '../views/PlaylistView.vue';
 import SearchView from '../views/SearchView.vue';
@@ -23,6 +24,11 @@ export const router = createRouter({
       path: '/playlists/:id',
       name: 'playlist',
       component: PlaylistView,
+    },
+    {
+      path: '/local-music',
+      name: 'local-music',
+      component: LocalMusicView,
     },
     {
       path: '/devices',

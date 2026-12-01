@@ -368,7 +368,13 @@ export const usePlayerStore = defineStore('player', {
         if (response.session.deviceId) {
           this.startDeviceSync(response.session.id, response.session.deviceId);
         }
-        void this.loadLyrics(response.track.id);
+        if (response.track.provider !== 'local') {
+          void this.loadLyrics(response.track.id);
+        } else {
+          this.lyrics = [];
+          this.lyricsError = null;
+          this.lyricsLoading = false;
+        }
         if (this.queueOpen) {
           void this.loadQueue();
         }
@@ -405,7 +411,13 @@ export const usePlayerStore = defineStore('player', {
       }
 
       this.playing = true;
-      void this.loadLyrics(response.track.id);
+      if (response.track.provider !== 'local') {
+        void this.loadLyrics(response.track.id);
+      } else {
+        this.lyrics = [];
+        this.lyricsError = null;
+        this.lyricsLoading = false;
+      }
       if (this.queueOpen) {
         void this.loadQueue();
       }

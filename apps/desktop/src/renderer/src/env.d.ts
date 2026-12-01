@@ -13,6 +13,7 @@ declare global {
         platform: string;
         isPackaged: boolean;
       }>;
+      pickLocalFolder: () => Promise<string | null>;
       windowControls: {
         minimize: () => Promise<void>;
         toggleMaximize: () => Promise<boolean>;

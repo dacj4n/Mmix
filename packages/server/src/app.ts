@@ -10,12 +10,14 @@ import { SecretBox } from './crypto/secret-box.js';
 import { authRoutes } from './routes/auth.js';
 import { deviceRoutes, xiaomiRoutes } from './routes/device.js';
 import { libraryRoutes } from './routes/library.js';
+import { localRoutes } from './routes/local.js';
 import { mediaRoutes } from './routes/media.js';
 import { playerRoutes } from './routes/player.js';
 import { testToneRoutes } from './routes/test-media.js';
 import { AuthService } from './services/auth-service.js';
 import { DeviceService } from './services/device-service.js';
 import { LibraryService } from './services/library-service.js';
+import { LocalLibraryService } from '@mmix/local-library';
 import { MediaGateway } from './services/media-gateway.js';
 import { PlaybackService } from './services/playback-service.js';
 import { XiaomiAuthService } from './services/xiaomi-auth-service.js';
@@ -33,10 +35,20 @@ export async function buildServer(config: CoreConfig): Promise<CoreServer> {
   const provider = new NeteaseProvider();
   const auth = new AuthService(database, provider, secretBox);
   const library = new LibraryService(database, provider, auth);
-  const media = new MediaGateway(database, secretBox, config.mediaSecret);
+  const localLibrary = new LocalLibraryService(database, config.musicDir, config.dataDir);
+  localLibrary.bootstrap();
+  const media = new MediaGateway(database, secretBox, config.mediaSecret, localLibrary);
   const xiaomi = new XiaomiAuthService(database, secretBox);
   const devices = new DeviceService(database, xiaomi, config);
-  const playback = new PlaybackService(database, provider, auth, library, media, devices);
+  const playback = new PlaybackService(
+    database,
+    provider,
+    auth,
+    library,
+    media,
+    devices,
+    localLibrary,
+  );
   const guard = createLocalTokenGuard(config.token);
 
   const app = Fastify({
@@ -93,6 +105,7 @@ export async function buildServer(config: CoreConfig): Promise<CoreServer> {
       await api.register(xiaomiRoutes(xiaomi));
       await api.register(deviceRoutes(devices));
       await api.register(libraryRoutes(library));
+      await api.register(localRoutes(localLibrary));
       await api.register(playerRoutes(playback, library));
     },
     { prefix: '/api/v1' },
