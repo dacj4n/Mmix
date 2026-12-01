@@ -4,11 +4,23 @@ docs/
 # 排除常见依赖与构建目录
 node_modules/
 dist/
+out/
 build/
+release/
+coverage/
+.vite/
 target/
 __pycache__/
 .venv/
 venv/
+*.tsbuildinfo
+
+# 排除本地运行数据
+*.db
+*.db-shm
+*.db-wal
+data/
+.mmix/
 
 # 排除编辑器、系统与临时文件
 .idea/

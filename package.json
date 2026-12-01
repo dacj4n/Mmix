@@ -1,0 +1,35 @@
+{
+  "name": "mmix",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MMIX - personal music hub for third-party libraries, local music and Xiaomi speakers",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "scripts": {
+    "build:packages": "pnpm -r --filter \"./packages/*\" run build",
+    "dev": "pnpm build:packages && pnpm --filter @mmix/desktop dev",
+    "dev:remote": "pnpm --filter @mmix/remote dev",
+    "build": "pnpm -r run build",
+    "typecheck": "pnpm -r run typecheck",
+    "lint": "eslint . --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "pnpm -r run test",
+    "smoke:core": "node scripts/smoke-core.mjs",
+    "smoke:m1": "node scripts/smoke-m1.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "@types/node": "^22.10.0",
+    "eslint": "^9.17.0",
+    "eslint-plugin-vue": "^9.32.0",
+    "globals": "^15.14.0",
+    "prettier": "^3.4.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.18.0",
+    "vitest": "^3.0.0"
+  }
+}
