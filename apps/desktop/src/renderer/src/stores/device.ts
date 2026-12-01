@@ -27,6 +27,20 @@ import {
   type XiaomiStatus,
 } from '../services/api';
 
+const DEVICE_VOLUME_KEY = 'mmix.deviceVolume';
+
+function readStoredDeviceVolume(): number {
+  try {
+    const value = Number(localStorage.getItem(DEVICE_VOLUME_KEY));
+    if (Number.isFinite(value) && value >= 0 && value <= 100) {
+      return Math.round(value);
+    }
+  } catch {
+    /* storage may be unavailable */
+  }
+  return 30;
+}
+
 type DeviceState = {
   xiaomi: XiaomiStatus;
   devices: DeviceView[];
@@ -61,7 +75,7 @@ export const useDeviceStore = defineStore('device', {
     selectedDeviceId: null,
     deviceInfo: null,
     lastResponse: null,
-    deviceVolume: 30,
+    deviceVolume: readStoredDeviceVolume(),
     loading: false,
     error: null,
   }),
@@ -228,8 +242,17 @@ export const useDeviceStore = defineStore('device', {
       }
     },
 
+    setVolume(volume: number): void {
+      this.deviceVolume = Math.min(100, Math.max(0, Math.round(volume)));
+      try {
+        localStorage.setItem(DEVICE_VOLUME_KEY, String(this.deviceVolume));
+      } catch {
+        /* storage may be unavailable */
+      }
+    },
+
     async updateVolume(deviceId: string, volume: number): Promise<void> {
-      this.deviceVolume = volume;
+      this.setVolume(volume);
       try {
         await setDeviceVolume(deviceId, volume);
       } catch (error) {

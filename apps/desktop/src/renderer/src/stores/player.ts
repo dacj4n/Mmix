@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia';
+import { useDeviceStore } from './device';
 import {
   endedTrack,
+  getDeviceStatus,
   getLyrics,
   getQueue,
   mediaUrl,
@@ -18,9 +20,11 @@ import {
   setPlayerSpeed,
   setPlayerVolume,
   stopPlayer,
+  switchPlayerTarget,
   type PlayMode,
   type PlaybackResponse,
   type PlaybackSession,
+  type PlaybackTarget,
   type QueueView,
   type Track,
 } from '../services/api';
@@ -30,8 +34,16 @@ let audio: HTMLAudioElement | null = null;
 let lastProgressAt = 0;
 let requestGeneration = 0;
 let lyricsGeneration = 0;
+let deviceSyncTimer: number | undefined;
+let deviceTickerTimer: number | undefined;
+let deviceClock: { positionMs: number; at: number; speed: number } | null = null;
+let devicePositionSyncLockUntil = 0;
+let deviceVolumeSyncLockUntil = 0;
+let deviceStateSyncLockUntil = 0;
+let deviceSeekTarget: { positionMs: number; expiresAt: number } | null = null;
 
 type PlayerState = {
+  target: PlaybackTarget;
   session: PlaybackSession | null;
   track: Track | null;
   queue: QueueView | null;
@@ -39,6 +51,8 @@ type PlayerState = {
   positionMs: number;
   durationMs: number;
   volume: number;
+  localVolume: number | null;
+  isSeeking: boolean;
   muted: boolean;
   speed: number;
   mode: PlayMode;
@@ -85,6 +99,7 @@ function isPlaybackResponse(
 
 export const usePlayerStore = defineStore('player', {
   state: (): PlayerState => ({
+    target: { type: 'local' },
     session: null,
     track: null,
     queue: null,
@@ -92,6 +107,8 @@ export const usePlayerStore = defineStore('player', {
     positionMs: 0,
     durationMs: 0,
     volume: 60,
+    localVolume: null,
+    isSeeking: false,
     muted: false,
     speed: 1,
     mode: readStoredMode(),
@@ -125,6 +142,148 @@ export const usePlayerStore = defineStore('player', {
   },
 
   actions: {
+    setTarget(target: PlaybackTarget): void {
+      this.target = target;
+    },
+
+    stopDeviceSync(): void {
+      if (deviceSyncTimer !== undefined) {
+        window.clearInterval(deviceSyncTimer);
+        deviceSyncTimer = undefined;
+      }
+      if (deviceTickerTimer !== undefined) {
+        window.clearInterval(deviceTickerTimer);
+        deviceTickerTimer = undefined;
+      }
+      deviceClock = null;
+    },
+
+    anchorDeviceClock(positionMs: number): void {
+      deviceClock = {
+        positionMs,
+        at: Date.now(),
+        speed: this.speed || 1,
+      };
+      this.positionMs = positionMs;
+    },
+
+    startDeviceSync(sessionId: string, deviceId: string): void {
+      this.stopDeviceSync();
+      this.anchorDeviceClock(this.positionMs);
+      deviceTickerTimer = window.setInterval(() => {
+        if (!deviceClock || this.isSeeking || !this.playing) {
+          return;
+        }
+        const elapsed = Date.now() - deviceClock.at;
+        this.positionMs = deviceClock.positionMs + elapsed * deviceClock.speed;
+      }, 250);
+
+      deviceSyncTimer = window.setInterval(() => {
+        if (this.session?.id !== sessionId || this.session.targetType !== 'device') {
+          this.stopDeviceSync();
+          return;
+        }
+        void getDeviceStatus(deviceId)
+          .then((status) => {
+            if (this.session?.id !== sessionId) {
+              return;
+            }
+            const wasPlaying = this.playing;
+            if (!this.isSeeking && status.positionMs !== undefined) {
+              if (status.state === 'paused' && !deviceSeekTarget) {
+                if (wasPlaying) {
+                  this.anchorDeviceClock(status.positionMs);
+                }
+              } else {
+                const predicted = deviceClock
+                  ? deviceClock.positionMs + (Date.now() - deviceClock.at) * deviceClock.speed
+                  : this.positionMs;
+                const drifted = Math.abs(status.positionMs - predicted) > 5000;
+                let acceptPosition = drifted || Date.now() >= devicePositionSyncLockUntil;
+
+                if (deviceSeekTarget) {
+                  const reachedTarget =
+                    Math.abs(status.positionMs - deviceSeekTarget.positionMs) < 5000;
+                  if (reachedTarget || Date.now() > deviceSeekTarget.expiresAt) {
+                    deviceSeekTarget = null;
+                    devicePositionSyncLockUntil = 0;
+                    acceptPosition = true;
+                  } else {
+                    acceptPosition = false;
+                  }
+                }
+                if (acceptPosition) {
+                  this.anchorDeviceClock(status.positionMs);
+                }
+              }
+            }
+            if (status.durationMs !== undefined && status.durationMs > 0) {
+              this.durationMs = status.durationMs;
+            }
+            if (status.volume !== undefined && Date.now() >= deviceVolumeSyncLockUntil) {
+              this.volume = status.volume;
+            }
+            if (Date.now() >= deviceStateSyncLockUntil) {
+              this.playing = status.state === 'playing';
+            }
+          })
+          .catch(() => undefined);
+      }, 2000);
+    },
+
+    async switchTarget(target: PlaybackTarget): Promise<void> {
+      if (!this.session) {
+        return;
+      }
+
+      const session = this.session;
+      const generation = ++requestGeneration;
+      const deviceStore = useDeviceStore();
+      let nextVolume: number | undefined;
+
+      if (target.type === 'device') {
+        if (session.targetType !== 'device' && this.localVolume === null) {
+          this.localVolume = this.volume;
+        }
+        nextVolume = deviceStore.deviceVolume;
+        this.volume = nextVolume;
+      } else {
+        nextVolume = this.localVolume ?? this.volume;
+        deviceStore.setVolume(this.volume);
+        this.volume = nextVolume;
+      }
+
+      this.loading = true;
+      this.error = null;
+
+      try {
+        if (session.targetType === 'local') {
+          audio?.pause();
+        }
+
+        const response = await switchPlayerTarget(
+          session.id,
+          session.revision,
+          target,
+          this.positionMs,
+          nextVolume,
+        );
+        if (generation !== requestGeneration) {
+          return;
+        }
+        this.target = target;
+        await this.applyResponse(response, generation);
+      } catch (error) {
+        if (generation === requestGeneration) {
+          this.error = error instanceof Error ? error.message : String(error);
+        }
+      } finally {
+        if (generation === requestGeneration) {
+          this.loading = false;
+        }
+      }
+    },
+
     ensureAudio(): HTMLAudioElement {
       if (audio) {
         return audio;
@@ -182,6 +341,11 @@ export const usePlayerStore = defineStore('player', {
         return;
       }
 
+      const isNewSession = !this.session || this.session.id !== response.session.id;
+      if (isNewSession && response.session.targetType === 'local') {
+        this.localVolume = this.volume;
+      }
+
       this.session = response.session;
       this.track = response.track;
       this.queue = response.queue;
@@ -190,10 +354,28 @@ export const usePlayerStore = defineStore('player', {
       this.queueTracks = [];
       this.speed = response.session.speed ?? 1;
       this.volume = response.session.volume ?? 60;
-      this.positionMs = 0;
+      this.positionMs = response.session.positionMs ?? this.positionMs ?? 0;
       this.durationMs = response.track.durationMs ?? response.session.durationMs ?? 0;
       this.error = null;
 
+      if (response.session.targetType === 'device') {
+        const element = this.ensureAudio();
+        element.pause();
+        element.removeAttribute('src');
+        element.load();
+        this.playing = true;
+        this.positionMs = response.session.positionMs ?? this.positionMs ?? 0;
+        if (response.session.deviceId) {
+          this.startDeviceSync(response.session.id, response.session.deviceId);
+        }
+        void this.loadLyrics(response.track.id);
+        if (this.queueOpen) {
+          void this.loadQueue();
+        }
+        return;
+      }
+
+      this.stopDeviceSync();
       const element = this.ensureAudio();
       element.pause();
       const source = await mediaUrl(response.mediaPath);
@@ -202,6 +384,9 @@ export const usePlayerStore = defineStore('player', {
       }
 
       element.src = source;
+      if (this.positionMs > 0) {
+        element.currentTime = this.positionMs / 1000;
+      }
       element.volume = this.muted ? 0 : this.volume / 100;
       element.playbackRate = this.speed;
       lastProgressAt = 0;
@@ -232,7 +417,7 @@ export const usePlayerStore = defineStore('player', {
       this.error = null;
 
       try {
-        const response = await playTrack(trackId, this.mode);
+        const response = await playTrack(trackId, this.target, this.mode);
         if (generation !== requestGeneration) {
           return;
         }
@@ -256,7 +441,7 @@ export const usePlayerStore = defineStore('player', {
       this.error = null;
 
       try {
-        const response = await playPlaylist(playlistId, startIndex, this.mode);
+        const response = await playPlaylist(playlistId, this.target, startIndex, this.mode);
         if (generation !== requestGeneration) {
           return;
         }
@@ -279,7 +464,7 @@ export const usePlayerStore = defineStore('player', {
       this.error = null;
 
       try {
-        const response = await playTrackList(trackIds, title, startIndex, this.mode);
+        const response = await playTrackList(trackIds, title, this.target, startIndex, this.mode);
         if (generation !== requestGeneration) {
           return;
         }
@@ -302,6 +487,7 @@ export const usePlayerStore = defineStore('player', {
       }
 
       const generation = ++requestGeneration;
+      const isDevice = this.session.targetType === 'device';
 
       try {
         if (this.playing) {
@@ -310,14 +496,26 @@ export const usePlayerStore = defineStore('player', {
             return;
           }
           this.session = response.session;
-          audio?.pause();
+          if (isDevice) {
+            this.anchorDeviceClock(this.positionMs);
+            this.playing = false;
+            deviceStateSyncLockUntil = Date.now() + 3000;
+          } else {
+            audio?.pause();
+          }
         } else {
           const response = await resumePlayer(this.session.id, this.session.revision);
           if (generation !== requestGeneration) {
             return;
           }
           this.session = response.session;
-          await audio?.play();
+          if (isDevice) {
+            this.anchorDeviceClock(this.positionMs);
+            this.playing = true;
+            deviceStateSyncLockUntil = Date.now() + 3000;
+          } else {
+            await audio?.play();
+          }
         }
       } catch (error) {
         if (generation === requestGeneration) {
@@ -411,28 +609,40 @@ export const usePlayerStore = defineStore('player', {
       }
     },
 
+    beginSeekDraft(positionMs: number): void {
+      this.isSeeking = true;
+      this.positionMs = Math.max(0, Math.round(positionMs));
+    },
+
     async seek(positionMs: number): Promise<void> {
       if (!this.session) {
         return;
       }
 
       const position = Math.max(0, Math.min(positionMs, this.durationMs || positionMs));
-      if (audio) {
+      if (audio && this.session.targetType !== 'device') {
         audio.currentTime = position / 1000;
       }
       this.positionMs = position;
+      devicePositionSyncLockUntil = Date.now() + 6000;
+      deviceSeekTarget = { positionMs: position, expiresAt: Date.now() + 20_000 };
 
       try {
         const response = await seekPlayer(this.session.id, this.session.revision, position);
         this.session = response.session;
+        if (this.session.targetType === 'device') {
+          this.anchorDeviceClock(position);
+        }
       } catch (error) {
         this.error = error instanceof Error ? error.message : String(error);
+      } finally {
+        this.isSeeking = false;
       }
     },
 
     toggleMute(): void {
       this.muted = !this.muted;
-      if (audio) {
+      if (audio && this.session?.targetType !== 'device') {
         audio.volume = this.muted ? 0 : this.volume / 100;
       }
     },
@@ -440,7 +650,13 @@ export const usePlayerStore = defineStore('player', {
     setVolumeLocal(volume: number): void {
       this.volume = Math.min(100, Math.max(0, Math.round(volume)));
       this.muted = this.volume === 0;
-      if (audio) {
+      deviceVolumeSyncLockUntil = Date.now() + 8000;
+      if (this.session?.targetType === 'device') {
+        useDeviceStore().setVolume(this.volume);
+      } else {
+        this.localVolume = this.volume;
+      }
+      if (audio && this.session?.targetType !== 'device') {
         audio.volume = this.muted ? 0 : this.volume / 100;
       }
     },
@@ -465,7 +681,7 @@ export const usePlayerStore = defineStore('player', {
 
     async setSpeed(speed: number): Promise<void> {
       this.speed = Math.min(2, Math.max(0.75, speed));
-      if (audio) {
+      if (audio && this.session?.targetType !== 'device') {
         audio.playbackRate = this.speed;
       }
 
@@ -539,7 +755,7 @@ export const usePlayerStore = defineStore('player', {
       this.loading = true;
 
       try {
-        const response = await playQueueAt(this.queue.id, index, this.mode);
+        const response = await playQueueAt(this.queue.id, index, this.target, this.mode);
         if (generation !== requestGeneration) {
           return;
         }
@@ -620,6 +836,7 @@ export const usePlayerStore = defineStore('player', {
     clear(): void {
       requestGeneration += 1;
       lyricsGeneration += 1;
+      this.stopDeviceSync();
       audio?.pause();
       if (audio) {
         audio.removeAttribute('src');

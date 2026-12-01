@@ -1,8 +1,12 @@
 <script setup lang="ts">
+import { useRouter } from 'vue-router';
 import ModePicker from './ModePicker.vue';
+import { useDeviceStore } from '../stores/device';
 import { usePlayerStore } from '../stores/player';
 
 const player = usePlayerStore();
+const device = useDeviceStore();
+const router = useRouter();
 const speedOptions = [0.75, 1, 1.25, 1.5, 2];
 
 function formatTime(valueMs: number): string {
@@ -10,6 +14,11 @@ function formatTime(valueMs: number): string {
   const minutes = Math.floor(total / 60);
   const seconds = total % 60;
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+function onSeekInput(event: Event): void {
+  const target = event.target as HTMLInputElement;
+  player.beginSeekDraft(Number(target.value));
 }
 
 function onSeek(event: Event): void {
@@ -20,6 +29,21 @@ function onSeek(event: Event): void {
 function onVolume(event: Event): void {
   const target = event.target as HTMLInputElement;
   player.setVolumeLocal(Number(target.value));
+}
+
+function switchTarget(): void {
+  if (!player.session) {
+    return;
+  }
+  if (player.session.targetType === 'device') {
+    void player.switchTarget({ type: 'local' });
+    return;
+  }
+  if (device.selectedDeviceId) {
+    void player.switchTarget({ type: 'device', deviceId: device.selectedDeviceId });
+    return;
+  }
+  void router.push('/devices');
 }
 
 function cycleSpeed(): void {
@@ -40,6 +64,7 @@ function cycleSpeed(): void {
         :max="Math.max(player.durationMs, 1)"
         :value="player.positionMs"
         aria-label="播放进度"
+        @input="onSeekInput"
         @change="onSeek"
       />
       <span>{{ formatTime(player.durationMs) }}</span>
@@ -120,10 +145,13 @@ function cycleSpeed(): void {
         </svg>
       </button>
 
-      <button class="stop-control" type="button" aria-label="停止播放" @click="player.stop()">
-        <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
-          <rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" />
-        </svg>
+      <button
+        class="target-control"
+        type="button"
+        :aria-label="player.session?.targetType === 'device' ? '切换到本机播放' : '切换到小爱音箱'"
+        @click="switchTarget"
+      >
+        {{ player.session?.targetType === 'device' ? '本机' : '音箱' }}
       </button>
     </div>
 
@@ -380,9 +408,23 @@ function cycleSpeed(): void {
   color: #07130b;
 }
 
-.player-controls .stop-control {
-  margin-left: 3px;
-  color: #626873;
+.target-control {
+  min-width: 36px;
+  height: 24px;
+  margin-left: 4px;
+  padding: 0 8px;
+  border: 1px solid rgba(34, 197, 94, 0.28);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: #8de8ad;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.target-control:hover {
+  color: #d5ffe2;
+  border-color: rgba(34, 197, 94, 0.5);
 }
 
 .player-side {

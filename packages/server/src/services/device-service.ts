@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { and, eq } from 'drizzle-orm';
-import { AppError, type Device } from '@mmix/core';
+import { AppError, type Device, type PlayRequest } from '@mmix/core';
 import { schema, type DatabaseHandle } from '@mmix/database';
 import { createMediaToken } from '@mmix/media-gateway';
 import {
@@ -129,6 +129,53 @@ export class DeviceService {
       throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
     }
     await this.createAdapter(credentials).stop(row.providerDeviceId);
+  }
+
+  async playTrack(deviceId: string, request: Omit<PlayRequest, 'deviceId'>): Promise<void> {
+    const row = this.getDeviceRow(deviceId);
+    const credentials = this.xiaomi.getCredentials();
+    if (!credentials) {
+      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
+    }
+    await this.createAdapter(credentials).play(row.providerDeviceId, {
+      ...request,
+      deviceId: row.providerDeviceId,
+    });
+  }
+
+  async command(
+    deviceId: string,
+    command: 'pause' | 'resume' | 'stop' | 'seek' | 'volume' | 'speed',
+    value?: number,
+  ): Promise<void> {
+    const row = this.getDeviceRow(deviceId);
+    const credentials = this.xiaomi.getCredentials();
+    if (!credentials) {
+      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
+    }
+    const adapter = this.createAdapter(credentials);
+    const providerDeviceId = row.providerDeviceId;
+
+    switch (command) {
+      case 'pause':
+        await adapter.pause(providerDeviceId);
+        return;
+      case 'resume':
+        await adapter.resume(providerDeviceId);
+        return;
+      case 'stop':
+        await adapter.stop(providerDeviceId);
+        return;
+      case 'seek':
+        await adapter.seek(providerDeviceId, value ?? 0);
+        return;
+      case 'volume':
+        await adapter.setVolume(providerDeviceId, value ?? MI_DEFAULT_VOLUME);
+        return;
+      case 'speed':
+        await adapter.setSpeed(providerDeviceId, value ?? 1);
+        return;
+    }
   }
 
   async info(deviceId: string): Promise<MinaDeviceRaw | null> {

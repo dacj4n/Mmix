@@ -26,6 +26,16 @@ export class MediaGateway {
     const id = randomUUID();
     const now = new Date();
     const expiresAt = new Date(now.getTime() + 15 * 60 * 1000);
+    const track = this.database.db
+      .select()
+      .from(schema.tracks)
+      .where(eq(schema.tracks.id, input.trackId))
+      .get();
+    const bitrate = input.stream.bitrate;
+    const estimatedBytes =
+      bitrate && track?.durationMs
+        ? Math.floor((bitrate > 10000 ? bitrate / 8 : bitrate * 125) * (track.durationMs / 1000))
+        : 0;
 
     this.database.db
       .insert(schema.castGrants)
@@ -39,7 +49,7 @@ export class MediaGateway {
         localFileId: null,
         mimeType: input.stream.mimeType ?? null,
         expiresAt: expiresAt.toISOString(),
-        maxBytes: null,
+        maxBytes: input.stream.contentLength ?? (estimatedBytes > 0 ? estimatedBytes : null),
         createdAt: now.toISOString(),
       })
       .run();
@@ -96,9 +106,43 @@ export class MediaGateway {
       : {};
     const headers: Record<string, string> = { ...storedHeaders };
 
+    let seekByteOffset = 0;
     const range = request.headers.range;
     if (range) {
       headers.Range = range;
+    } else {
+      const query = request.query as { seek?: unknown } | undefined;
+      const seekSeconds = Number(query?.seek);
+      if (Number.isFinite(seekSeconds) && seekSeconds > 0) {
+        const track = this.database.db
+          .select()
+          .from(schema.tracks)
+          .where(eq(schema.tracks.id, payload.trackId))
+          .get();
+
+        if (track?.durationMs && track.durationMs > 0) {
+          let contentLength = grant.maxBytes ?? 0;
+          if (contentLength <= 0) {
+            try {
+              const probe = await fetch(upstreamUrl, {
+                method: 'HEAD',
+                headers,
+                redirect: 'follow',
+              });
+              contentLength = Number(probe.headers.get('content-length') ?? 0);
+            } catch {
+              /* 上游不支持 HEAD 时保持从头播放 */
+            }
+          }
+
+          if (contentLength > 0) {
+            seekByteOffset = Math.floor(
+              (contentLength * Math.min(seekSeconds * 1000, track.durationMs)) / track.durationMs,
+            );
+            headers.Range = `bytes=${Math.max(0, seekByteOffset)}-`;
+          }
+        }
+      }
     }
 
     const ifRange = request.headers['if-range'];
@@ -126,12 +170,45 @@ export class MediaGateway {
     copyHeader(upstream, reply, 'etag');
     copyHeader(upstream, reply, 'last-modified');
 
+    const shouldSkipLocally = upstream.status === 200 && seekByteOffset > 0;
+    if (shouldSkipLocally) {
+      const total = Number(upstream.headers.get('content-length') ?? 0);
+      reply.header('accept-ranges', 'bytes');
+      if (total > seekByteOffset) {
+        reply.header('content-range', `bytes ${seekByteOffset}-${total - 1}/${total}`);
+        reply.header('content-length', String(total - seekByteOffset));
+      }
+    }
+
     if (request.method === 'HEAD' || !upstream.body) {
       await reply.send();
       return;
     }
 
-    await reply.send(Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]));
+    const stream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+    if (shouldSkipLocally) {
+      await reply.send(Readable.from(skipBytes(stream, seekByteOffset)));
+      return;
+    }
+    await reply.send(stream);
+  }
+}
+
+async function* skipBytes(stream: Readable, count: number): AsyncGenerator<Buffer> {
+  let skipped = 0;
+  for await (const chunk of stream) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+    if (skipped >= count) {
+      yield buffer;
+      continue;
+    }
+    const remaining = count - skipped;
+    if (buffer.length <= remaining) {
+      skipped += buffer.length;
+      continue;
+    }
+    skipped += remaining;
+    yield buffer.subarray(remaining);
   }
 }
 

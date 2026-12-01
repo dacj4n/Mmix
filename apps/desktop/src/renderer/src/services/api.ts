@@ -75,6 +75,7 @@ export type Page<T> = {
 };
 
 export type PlayMode = 'order' | 'loop' | 'random' | 'single';
+export type PlaybackTarget = { type: 'local' } | { type: 'device'; deviceId: string };
 export type LoginStatus = 'waiting' | 'scanned' | 'confirmed' | 'expired' | 'error';
 
 export type PlaybackSession = {
@@ -264,23 +265,28 @@ export function removeFavorite(trackId: string): Promise<{ ok: true }> {
   });
 }
 
-export function playTrack(trackId: string, mode: PlayMode = 'order'): Promise<PlaybackResponse> {
+export function playTrack(
+  trackId: string,
+  target: PlaybackTarget = { type: 'local' },
+  mode: PlayMode = 'order',
+): Promise<PlaybackResponse> {
   return jsonRequest<PlaybackResponse>('/api/v1/player/play', 'POST', {
     trackId,
-    target: { type: 'local' },
+    target,
     mode,
   });
 }
 
 export function playPlaylist(
   playlistId: string,
+  target: PlaybackTarget = { type: 'local' },
   startIndex = 0,
   mode: PlayMode = 'order',
 ): Promise<PlaybackResponse> {
   return jsonRequest<PlaybackResponse>('/api/v1/player/queue/play', 'POST', {
     source: { type: 'netease-playlist', id: playlistId },
     startIndex,
-    target: { type: 'local' },
+    target,
     mode,
   });
 }
@@ -288,13 +294,14 @@ export function playPlaylist(
 export function playTrackList(
   trackIds: string[],
   title: string,
+  target: PlaybackTarget = { type: 'local' },
   startIndex = 0,
   mode: PlayMode = 'order',
 ): Promise<PlaybackResponse> {
   return jsonRequest<PlaybackResponse>('/api/v1/player/queue/play', 'POST', {
     source: { type: 'tracks', trackIds, title },
     startIndex,
-    target: { type: 'local' },
+    target,
     mode,
   });
 }
@@ -302,12 +309,13 @@ export function playTrackList(
 export function playQueueAt(
   queueId: string,
   startIndex: number,
+  target: PlaybackTarget = { type: 'local' },
   mode: PlayMode = 'order',
 ): Promise<PlaybackResponse> {
   return jsonRequest<PlaybackResponse>('/api/v1/player/queue/play', 'POST', {
     source: { type: 'queue', id: queueId },
     startIndex,
-    target: { type: 'local' },
+    target,
     mode,
   });
 }
@@ -401,6 +409,22 @@ export function sendProgress(
   positionMs: number,
 ): Promise<{ ok: true }> {
   return jsonRequest('/api/v1/player/progress', 'POST', { sessionId, revision, positionMs });
+}
+
+export function switchPlayerTarget(
+  sessionId: string,
+  revision: number,
+  target: PlaybackTarget,
+  positionMs: number,
+  volume?: number,
+): Promise<PlaybackResponse> {
+  return jsonRequest('/api/v1/player/target', 'POST', {
+    sessionId,
+    revision,
+    target,
+    positionMs,
+    ...(volume === undefined ? {} : { volume }),
+  });
 }
 
 export type XiaomiQrChallenge = {

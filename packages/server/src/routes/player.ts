@@ -92,6 +92,25 @@ export function playerRoutes(
       throw new AppError('TARGET_UNAVAILABLE', '不支持的队列来源', 400);
     });
 
+    app.post('/player/target', async (request) => {
+      const body = request.body as
+        | {
+            sessionId?: unknown;
+            revision?: unknown;
+            target?: unknown;
+            positionMs?: unknown;
+            volume?: unknown;
+          }
+        | undefined;
+      return playback.switchTarget(
+        readString(body?.sessionId, 'sessionId'),
+        readRevision(body?.revision),
+        readTarget(body?.target),
+        readNumber(body?.positionMs, 0, 0, Number.MAX_SAFE_INTEGER),
+        body?.volume === undefined ? undefined : readNumber(body.volume, 30, 0, 100),
+      );
+    });
+
     app.get('/player/status', async () => playback.status());
 
     app.get('/player/queue', async (request) => {

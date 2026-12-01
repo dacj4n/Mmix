@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { asc, desc, eq, ne } from 'drizzle-orm';
 import { AppError, type PlayMode, type PlaybackTarget, type Track } from '@mmix/core';
 import { schema, type DatabaseHandle } from '@mmix/database';
+import { MI_DEFAULT_VOLUME } from '@mmix/device-miot';
 import type { NeteaseProvider } from '@mmix/provider-netease';
 import type { AuthService } from './auth-service.js';
+import type { DeviceService } from './device-service.js';
 import type { LibraryService } from './library-service.js';
 import type { MediaGateway } from './media-gateway.js';
 
@@ -72,6 +74,7 @@ export class PlaybackService {
     private readonly auth: AuthService,
     private readonly library: LibraryService,
     private readonly mediaGateway: MediaGateway,
+    private readonly devices: DeviceService,
   ) {}
 
   async playTrack(
@@ -117,10 +120,6 @@ export class PlaybackService {
   }
 
   async playTracks(input: PlayTracksInput): Promise<PlaybackResponse> {
-    if (input.target.type === 'device') {
-      throw new AppError('TARGET_UNAVAILABLE', '音箱投放将在 M3/M4 接入', 409);
-    }
-
     if (input.tracks.length === 0) {
       throw new AppError('QUEUE_EMPTY', '播放队列为空', 409);
     }
@@ -165,16 +164,21 @@ export class PlaybackService {
   }
 
   pause(sessionId: string, revision: number): SessionView {
+    const session = this.getSessionRow(sessionId);
+    this.dispatchDevice(session, 'pause');
     return this.updateSessionState(sessionId, revision, 'paused');
   }
 
   resume(sessionId: string, revision: number): SessionView {
+    const session = this.getSessionRow(sessionId);
+    this.dispatchDevice(session, 'resume');
     return this.updateSessionState(sessionId, revision, 'playing');
   }
 
   stop(sessionId: string, revision: number): SessionView {
     const session = this.getSessionRow(sessionId);
     this.assertRevision(session, revision);
+    this.dispatchDevice(session, 'stop');
 
     this.database.db
       .update(schema.playbackSessions)
@@ -197,6 +201,20 @@ export class PlaybackService {
     const session = this.getSessionRow(sessionId);
     this.assertRevision(session, revision);
     const position = Math.max(0, Math.round(positionMs));
+    if (session.targetType === 'device' && session.deviceId) {
+      void this.castDeviceAt(session, position).catch((error: unknown) => {
+        this.database.db
+          .update(schema.playbackSessions)
+          .set({
+            state: 'error',
+            errorCode: 'SEEK_FAILED',
+            errorMessage: error instanceof Error ? error.message : '进度调整失败',
+            updatedAt: new Date().toISOString(),
+          })
+          .where(eq(schema.playbackSessions.id, session.id))
+          .run();
+      });
+    }
 
     this.database.db
       .update(schema.playbackSessions)
@@ -215,6 +233,7 @@ export class PlaybackService {
     const session = this.getSessionRow(sessionId);
     this.assertRevision(session, revision);
     const nextVolume = Math.min(100, Math.max(0, Math.round(volume)));
+    this.dispatchDevice(session, 'volume', nextVolume);
 
     this.database.db
       .update(schema.playbackSessions)
@@ -233,6 +252,7 @@ export class PlaybackService {
     const session = this.getSessionRow(sessionId);
     this.assertRevision(session, revision);
     const nextSpeed = Math.min(2, Math.max(0.75, speed));
+    this.dispatchDevice(session, 'speed', nextSpeed);
 
     this.database.db
       .update(schema.playbackSessions)
@@ -284,6 +304,81 @@ export class PlaybackService {
       })
       .where(eq(schema.playbackSessions.id, sessionId))
       .run();
+  }
+
+  async switchTarget(
+    sessionId: string,
+    revision: number,
+    target: PlaybackTarget,
+    positionMs: number,
+    volume?: number,
+  ): Promise<PlaybackResponse> {
+    const session = this.getSessionRow(sessionId);
+    this.assertRevision(session, revision);
+    if (!session.queueId) {
+      throw new AppError('QUEUE_EMPTY', '播放队列不存在', 409);
+    }
+
+    const queue = this.getQueueRow(session.queueId);
+    const track = await this.library.getTrack(session.trackId);
+    this.auth.requireAccount();
+
+    if (session.targetType === 'device' && session.deviceId) {
+      void this.devices.command(session.deviceId, 'stop').catch(() => undefined);
+    }
+
+    const stream = await this.provider.resolveStream(track.providerTrackId, {
+      quality: 'standard',
+    });
+    const token = this.mediaGateway.createGrant({
+      sessionId,
+      trackId: track.id,
+      stream,
+    });
+    const mediaPath = `/media/${token}`;
+    const position = Math.max(0, Math.round(positionMs));
+    const nextVolume = Math.min(
+      100,
+      Math.max(0, Math.round(volume ?? session.volume ?? MI_DEFAULT_VOLUME)),
+    );
+
+    if (target.type === 'device') {
+      await this.devices.playTrack(target.deviceId, {
+        url: `${this.devices.mediaConfig().baseUrl}${mediaPath}`,
+        title: track.title,
+        artist: track.artists.join(' / '),
+        album: track.album,
+        coverUrl: track.coverUrl,
+        durationMs: track.durationMs,
+        positionMs: position,
+        volume: nextVolume,
+        mode: session.mode as PlayMode,
+        speed: session.speed ?? 1,
+      });
+    }
+
+    const now = new Date().toISOString();
+    this.database.db
+      .update(schema.playbackSessions)
+      .set({
+        targetType: target.type,
+        deviceId: target.type === 'device' ? target.deviceId : null,
+        castGrantId: token,
+        state: 'playing',
+        positionMs: position,
+        volume: nextVolume,
+        revision: revision + 1,
+        updatedAt: now,
+      })
+      .where(eq(schema.playbackSessions.id, sessionId))
+      .run();
+
+    return {
+      session: this.mapSession(this.getSessionRow(sessionId)),
+      track,
+      queue: this.getQueueView(queue.id),
+      mediaPath,
+    };
   }
 
   async next(sessionId: string, revision: number): Promise<PlaybackResponse | null> {
@@ -341,10 +436,16 @@ export class PlaybackService {
       .where(eq(schema.playbackQueues.id, queue.id))
       .run();
 
+    const target: PlaybackTarget =
+      session.targetType === 'device' && session.deviceId
+        ? { type: 'device', deviceId: session.deviceId }
+        : { type: 'local' };
+
     return this.playQueue(
       { ...queue, currentIndex: nextIndex, revision: queue.revision + 1 },
-      { type: 'local' },
+      target,
       nextIndex,
+      session.volume ?? undefined,
     );
   }
 
@@ -352,11 +453,8 @@ export class PlaybackService {
     queue: QueueRow,
     target: PlaybackTarget,
     index: number,
+    volume?: number,
   ): Promise<PlaybackResponse> {
-    if (target.type === 'device') {
-      throw new AppError('TARGET_UNAVAILABLE', '音箱投放将在 M3/M4 接入', 409);
-    }
-
     const items = this.getQueueItems(queue.id);
     if (items.length === 0) {
       throw new AppError('QUEUE_EMPTY', '播放队列为空', 409);
@@ -380,15 +478,15 @@ export class PlaybackService {
       .values({
         id: sessionId,
         revision: sessionRevision,
-        targetType: 'local',
-        deviceId: null,
+        targetType: target.type,
+        deviceId: target.type === 'device' ? target.deviceId : null,
         queueId: queue.id,
         queueIndex: safeIndex,
         trackId: track.id,
         state: 'preparing',
         positionMs: 0,
         durationMs: track.durationMs ?? null,
-        volume: 60,
+        volume: target.type === 'device' ? (volume ?? MI_DEFAULT_VOLUME) : 60,
         mode: queue.mode,
         speed: 1,
         castGrantId: null,
@@ -408,6 +506,21 @@ export class PlaybackService {
         trackId: track.id,
         stream,
       });
+      const mediaPath = `/media/${token}`;
+
+      if (target.type === 'device') {
+        await this.devices.playTrack(target.deviceId, {
+          url: `${this.devices.mediaConfig().baseUrl}${mediaPath}`,
+          title: track.title,
+          artist: track.artists.join(' / '),
+          album: track.album,
+          coverUrl: track.coverUrl,
+          durationMs: track.durationMs,
+          volume: volume ?? MI_DEFAULT_VOLUME,
+          mode: queue.mode as PlayMode,
+          speed: 1,
+        });
+      }
 
       this.database.db
         .update(schema.playbackSessions)
@@ -554,6 +667,40 @@ export class PlaybackService {
       .run();
 
     return this.mapSession({ ...session, state, revision: revision + 1 });
+  }
+
+  private async castDeviceAt(session: SessionRow, positionMs: number): Promise<void> {
+    if (session.targetType !== 'device' || !session.deviceId) {
+      return;
+    }
+    if (!session.castGrantId) {
+      throw new AppError('CAST_FAILED', '媒体授权已失效，请重新投放', 409);
+    }
+
+    const track = await this.library.getTrack(session.trackId);
+    await this.devices.playTrack(session.deviceId, {
+      url: `${this.devices.mediaConfig().baseUrl}/media/${session.castGrantId}`,
+      title: track.title,
+      artist: track.artists.join(' / '),
+      album: track.album,
+      coverUrl: track.coverUrl,
+      durationMs: track.durationMs,
+      positionMs,
+      volume: session.volume ?? MI_DEFAULT_VOLUME,
+      mode: session.mode as PlayMode,
+      speed: session.speed ?? 1,
+    });
+  }
+
+  private dispatchDevice(
+    session: SessionRow,
+    command: 'pause' | 'resume' | 'stop' | 'seek' | 'volume' | 'speed',
+    value?: number,
+  ): void {
+    if (session.targetType !== 'device' || !session.deviceId) {
+      return;
+    }
+    void this.devices.command(session.deviceId, command, value).catch(() => undefined);
   }
 
   private assertRevision(session: SessionRow, revision: number): void {

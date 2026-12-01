@@ -39,6 +39,13 @@ function needsMusicApi(model?: string): boolean {
   return MUSIC_API_MODELS.some((item) => upper.includes(item));
 }
 
+function toMilliseconds(value?: number): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  return Math.round(value > 1000 ? value : value * 1000);
+}
+
 function mapState(info: MinaStatusInfo): DeviceStatus['state'] {
   const value = Number(info.status ?? 0);
   if (value === 1) {
@@ -111,8 +118,8 @@ export class MiotDeviceAdapter implements DeviceAdapter {
         deviceId,
         online: true,
         state: mapState(info),
-        ...(detail?.position !== undefined ? { positionMs: detail.position * 1000 } : {}),
-        ...(detail?.duration !== undefined ? { durationMs: detail.duration * 1000 } : {}),
+        ...(detail?.position !== undefined ? { positionMs: toMilliseconds(detail.position) } : {}),
+        ...(detail?.duration !== undefined ? { durationMs: toMilliseconds(detail.duration) } : {}),
         ...(info.volume !== undefined ? { volume: info.volume } : {}),
       };
     } catch (error) {

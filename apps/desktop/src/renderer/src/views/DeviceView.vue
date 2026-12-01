@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useDeviceStore } from '../stores/device';
+import { usePlayerStore } from '../stores/player';
 import type { DeviceStatusView } from '../services/api';
 
 const device = useDeviceStore();
+const player = usePlayerStore();
 const statuses = ref<Record<string, DeviceStatusView>>({});
 const stoppedDevices = ref<Set<string>>(new Set());
 let pollTimer: number | undefined;
@@ -54,7 +56,6 @@ function capabilityLabels(capabilities: Record<string, boolean>): string {
     ['seek', '续播'],
     ['volume', '音量'],
     ['pause', '暂停'],
-    ['stop', '停止'],
   ];
   return labels
     .filter(([key]) => capabilities[key])
@@ -84,6 +85,13 @@ function onHostChange(event: Event): void {
 
 function onVolumeChange(event: Event): void {
   const volume = Number((event.target as HTMLInputElement).value);
+  if (
+    player.session?.targetType === 'device' &&
+    player.session.deviceId === device.selectedDeviceId
+  ) {
+    void player.setVolume(volume);
+    return;
+  }
   if (selectedDevice.value) {
     void device.updateVolume(selectedDevice.value.id, volume);
   }
@@ -112,7 +120,23 @@ async function check(deviceId: string): Promise<void> {
 
 async function playSelected(deviceId: string): Promise<void> {
   stoppedDevices.value.delete(deviceId);
+  if (player.session?.targetType === 'device' && player.session.deviceId === deviceId) {
+    if (!player.playing) {
+      await player.toggle();
+    }
+    return;
+  }
   await device.play(deviceId);
+}
+
+async function pauseSelected(deviceId: string): Promise<void> {
+  if (player.session?.targetType === 'device' && player.session.deviceId === deviceId) {
+    if (player.playing) {
+      await player.toggle();
+    }
+    return;
+  }
+  await device.pause(deviceId);
 }
 
 async function testSelected(deviceId: string): Promise<void> {
@@ -120,19 +144,12 @@ async function testSelected(deviceId: string): Promise<void> {
   await device.testPlay(deviceId);
 }
 
-async function stopSelected(deviceId: string): Promise<void> {
-  await device.stop(deviceId);
-  stoppedDevices.value = new Set(stoppedDevices.value).add(deviceId);
-  statuses.value = {
-    ...statuses.value,
-    [deviceId]: {
-      deviceId,
-      online: true,
-      state: 'stopped',
-      positionMs: 0,
-      volume: device.deviceVolume,
-    },
-  };
+async function castCurrentQueue(): Promise<void> {
+  if (!device.selectedDeviceId || !player.session) {
+    return;
+  }
+  player.setTarget({ type: 'device', deviceId: device.selectedDeviceId });
+  await player.switchTarget({ type: 'device', deviceId: device.selectedDeviceId });
 }
 
 onMounted(() => {
@@ -352,14 +369,27 @@ onUnmounted(stopPolling);
         <button class="primary-button" type="button" @click="playSelected(selectedDevice.id)">
           播放
         </button>
-        <button class="secondary-button" type="button" @click="device.pause(selectedDevice.id)">
+        <button class="secondary-button" type="button" @click="pauseSelected(selectedDevice.id)">
           暂停
-        </button>
-        <button class="secondary-button" type="button" @click="stopSelected(selectedDevice.id)">
-          停止
         </button>
         <button class="secondary-button" type="button" @click="device.identify(selectedDevice.id)">
           识别设备
+        </button>
+        <button
+          class="primary-button"
+          type="button"
+          :disabled="!player.session"
+          @click="castCurrentQueue"
+        >
+          播放 MMIX 队列到此设备
+        </button>
+        <button
+          v-if="player.session?.targetType === 'device'"
+          class="secondary-button"
+          type="button"
+          @click="player.switchTarget({ type: 'local' })"
+        >
+          切回本机播放
         </button>
       </div>
 

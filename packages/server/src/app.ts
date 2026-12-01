@@ -34,9 +34,9 @@ export async function buildServer(config: CoreConfig): Promise<CoreServer> {
   const auth = new AuthService(database, provider, secretBox);
   const library = new LibraryService(database, provider, auth);
   const media = new MediaGateway(database, secretBox, config.mediaSecret);
-  const playback = new PlaybackService(database, provider, auth, library, media);
   const xiaomi = new XiaomiAuthService(database, secretBox);
   const devices = new DeviceService(database, xiaomi, config);
+  const playback = new PlaybackService(database, provider, auth, library, media, devices);
   const guard = createLocalTokenGuard(config.token);
 
   const app = Fastify({
