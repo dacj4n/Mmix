@@ -49,10 +49,8 @@ function cycleSpeed(): void {
       <div
         class="cover-wrap"
         role="button"
-        tabindex="0"
         title="打开播放详情和歌词"
         @click="player.openNowPlaying()"
-        @keydown.enter="player.openNowPlaying()"
       >
         <img
           v-if="player.track?.coverUrl"
@@ -250,10 +248,6 @@ function cycleSpeed(): void {
   border-radius: 10px;
   cursor: pointer;
   outline: 0;
-}
-
-.cover-wrap:focus-visible {
-  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.5);
 }
 
 .player-cover {

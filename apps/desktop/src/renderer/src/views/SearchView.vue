@@ -136,10 +136,6 @@ watch(
   transition: border-color 160ms ease;
 }
 
-.search-form input:focus {
-  border-color: rgba(34, 197, 94, 0.42);
-}
-
 .search-form button {
   padding: 0 18px;
   border: 0;

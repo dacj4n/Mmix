@@ -215,9 +215,7 @@ onMounted(() => {
           v-for="playlist in library.playlists"
           :key="playlist.id"
           class="playlist-card"
-          tabindex="0"
           @click="openPlaylist(playlist)"
-          @keydown.enter="openPlaylist(playlist)"
         >
           <div class="cover-wrap">
             <img v-if="playlist.coverUrl" :src="playlist.coverUrl" alt="" loading="lazy" />
@@ -349,11 +347,6 @@ onMounted(() => {
   transition:
     border-color 180ms ease,
     background-color 180ms ease;
-}
-
-.hero-search:focus-within {
-  border-color: rgba(34, 197, 94, 0.42);
-  background: rgba(8, 9, 10, 0.66);
 }
 
 .hero-login {
@@ -666,8 +659,7 @@ onMounted(() => {
     background-color 150ms ease;
 }
 
-.playlist-card:hover .card-play,
-.card-play:focus-visible {
+.playlist-card:hover .card-play {
   opacity: 1;
   transform: translateY(0) scale(1);
 }
