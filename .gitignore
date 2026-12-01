@@ -1,0 +1,18 @@
+# 排除文档目录
+docs/
+
+# 排除常见依赖与构建目录
+node_modules/
+dist/
+build/
+target/
+__pycache__/
+.venv/
+venv/
+
+# 排除编辑器、系统与临时文件
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
