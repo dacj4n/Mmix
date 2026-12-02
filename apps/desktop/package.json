@@ -10,8 +10,8 @@
     "build": "electron-vite build",
     "typecheck": "vue-tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.node.json",
     "start": "electron-vite preview",
-    "package:dir": "electron-vite build && electron-builder --win --dir",
-    "package:win": "electron-vite build && electron-builder --win"
+    "package:dir": "node scripts/package.cjs --dir",
+    "package:win": "node scripts/package.cjs --win"
   },
   "devDependencies": {
     "naive-ui": "^2.41.0",
@@ -76,12 +76,12 @@
       "installerHeaderIcon": "assets/icon.ico",
       "include": "assets/installer.nsh",
       "shortcutName": "Mmix",
-      "uninstallDisplayName": "Mmix ${version}",
+      "uninstallDisplayName": "Mmix v${env.MMIX_VERSION_TAG}",
       "deleteAppDataOnUninstall": false,
-      "artifactName": "${productName}-${version}-setup.${ext}"
+      "artifactName": "${productName}-v${env.MMIX_VERSION_TAG}-setup.${ext}"
     },
     "portable": {
-      "artifactName": "${productName}-${version}-portable.${ext}",
+      "artifactName": "${productName}-v${env.MMIX_VERSION_TAG}-portable.${ext}",
       "requestExecutionLevel": "user"
     }
   }

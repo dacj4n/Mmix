@@ -174,11 +174,19 @@ pnpm package:win
 
 产物在 `apps/desktop/release/`：
 
-| 文件                          | 说明                             | 体积（x64 / 0.1.0） |
-| ----------------------------- | -------------------------------- | ------------------- |
-| `Mmix-<version>-setup.exe`    | NSIS 安装包，向导式安装          | 约 101 MB           |
-| `Mmix-<version>-portable.exe` | 单文件便携版，双击即用，无需安装 | 约 92 MB            |
-| `win-unpacked/`               | 未压缩目录，便于排查启动问题     | 约 310 MB           |
+| 文件                           | 说明                             | 体积（x64 / v0.1） |
+| ------------------------------ | -------------------------------- | ------------------ |
+| `Mmix-v<version>-setup.exe`    | NSIS 安装包，向导式安装          | 约 101 MB          |
+| `Mmix-v<version>-portable.exe` | 单文件便携版，双击即用，无需安装 | 约 92 MB           |
+| `win-unpacked/`                | 未压缩目录，便于排查启动问题     | 约 310 MB          |
+
+版本号只有一个来源：`apps/desktop/package.json` 的 `version`（必须是合法 semver，如 `0.1.0`）。打包脚本会换算成展示用的 tag（`0.1.0` → `v0.1`）注入 `MMIX_VERSION_TAG`，因此：
+
+- 安装包与便携版文件名带版本号（`Mmix-v0.1-setup.exe`）；
+- 应用内窗口标题为 `Mmix v0.1`，头部品牌旁的胶囊标签同样显示 `v0.1`；
+- exe 文件属性里的 FileVersion 为 `0.1.0`，ProductVersion 为 `0.1.0.0`。
+
+发新版本只需改 `version` 一处。
 
 体积基本由 Electron 运行时决定，其余部分合计不足 25 MB。
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { darkTheme, NConfigProvider } from 'naive-ui';
-import { nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import logoUrl from './assets/logo.png';
 import NowPlaying from './components/NowPlaying.vue';
@@ -17,6 +17,21 @@ const auth = useAuthStore();
 const player = usePlayerStore();
 const route = useRoute();
 const mainRef = ref<HTMLElement | null>(null);
+// 版本号直接来自 package.json（由主进程 getAppInfo 提供），避免多处手写。
+const versionLabel = computed(() => {
+  const version = appStore.appInfo?.version;
+  // 0.1.0 对外显示为 v0.1；有补丁号时才展示完整三段式。
+  return version ? `v${version.replace(/\.0$/, '')}` : '';
+});
+
+watch(
+  versionLabel,
+  (label) => {
+    document.title = label ? `Mmix ${label}` : 'Mmix';
+  },
+  { immediate: true },
+);
+
 const scrollbar = reactive({
   visible: false,
   top: 0,
@@ -230,6 +245,7 @@ onMounted(() => {
         <router-link class="app-brand" to="/" aria-label="Mmix 首页">
           <img class="app-logo" :src="logoUrl" alt="Mmix" />
           <span class="app-name">Mmix</span>
+          <span v-if="versionLabel" class="app-version">{{ versionLabel }}</span>
         </router-link>
 
         <div class="app-actions">
@@ -387,6 +403,19 @@ onMounted(() => {
   font-size: 14px;
   font-weight: 700;
   letter-spacing: 0.14em;
+}
+
+.app-version {
+  padding: 2px 7px;
+  border: 1px solid rgba(56, 189, 248, 0.26);
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.1);
+  color: #8fd8ff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 
 .app-actions {

@@ -174,11 +174,19 @@ pnpm package:win
 
 Artifacts land in `apps/desktop/release/`:
 
-| File                          | Notes                                                  | Size (x64 / 0.1.0) |
-| ----------------------------- | ------------------------------------------------------ | ------------------ |
-| `Mmix-<version>-setup.exe`    | NSIS installer with a wizard                           | ~101 MB            |
-| `Mmix-<version>-portable.exe` | Single-file portable build, double click to run        | ~92 MB             |
-| `win-unpacked/`               | Unpacked directory, useful for troubleshooting startup | ~310 MB            |
+| File                           | Notes                                                  | Size (x64 / v0.1) |
+| ------------------------------ | ------------------------------------------------------ | ----------------- |
+| `Mmix-v<version>-setup.exe`    | NSIS installer with a wizard                           | ~101 MB           |
+| `Mmix-v<version>-portable.exe` | Single-file portable build, double click to run        | ~92 MB            |
+| `win-unpacked/`                | Unpacked directory, useful for troubleshooting startup | ~310 MB           |
+
+There is a single source of truth for the version: `version` in `apps/desktop/package.json` (must be valid semver, e.g. `0.1.0`). The packaging script derives the display tag (`0.1.0` → `v0.1`) and injects it as `MMIX_VERSION_TAG`, so:
+
+- artifact file names carry the version (`Mmix-v0.1-setup.exe`);
+- the window title is `Mmix v0.1`, and the header shows the same `v0.1` pill next to the brand;
+- the exe reports FileVersion `0.1.0` and ProductVersion `0.1.0.0`.
+
+Bumping a release means editing that one field.
 
 Size is dominated by the Electron runtime; everything Mmix adds is under 25 MB.
 
