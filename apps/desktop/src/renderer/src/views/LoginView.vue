@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
+import logoUrl from '../assets/logo.png';
 import WindowControls from '../components/WindowControls.vue';
 import { useAuthStore } from '../stores/auth';
 
@@ -72,9 +73,9 @@ onUnmounted(() => {
     <WindowControls class="login-window-controls" />
 
     <div class="login-brand">
-      <div class="brand-mark">M</div>
+      <img class="brand-mark" :src="logoUrl" alt="Mmix" />
       <div>
-        <strong>MMIX</strong>
+        <strong>Mmix</strong>
         <small>MUSIC CAST</small>
       </div>
     </div>
@@ -145,7 +146,7 @@ onUnmounted(() => {
     </div>
 
     <footer class="login-footer">
-      <span>MMIX / LOCAL FIRST</span>
+      <span>Mmix / LOCAL FIRST</span>
       <span>WINDOWS x64</span>
     </footer>
   </div>
@@ -191,17 +192,11 @@ onUnmounted(() => {
 }
 
 .brand-mark {
-  display: grid;
   width: 42px;
   height: 42px;
-  place-items: center;
-  border: 1px solid rgba(34, 197, 94, 0.42);
   border-radius: 14px;
-  background: linear-gradient(145deg, rgba(34, 197, 94, 0.2), rgba(20, 22, 24, 0.9));
-  box-shadow: 0 0 28px rgba(34, 197, 94, 0.16);
-  color: #d9ffe7;
-  font-size: 20px;
-  font-weight: 800;
+  object-fit: cover;
+  box-shadow: 0 0 28px rgba(56, 189, 248, 0.24);
 }
 
 .login-brand strong {

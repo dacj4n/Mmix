@@ -92,7 +92,7 @@ onMounted(() => {
         <template v-else>
           <h1>本地播放器</h1>
           <p class="hero-sub">
-            不登录也能进入 MMIX。播放器与音源、音箱控制是独立的，连接网易云后会在这里显示个人歌单。
+            不登录也能进入 Mmix。播放器与音源、音箱控制是独立的，连接网易云后会在这里显示个人歌单。
           </p>
           <router-link class="hero-search hero-login" to="/login">
             <span>连接网易云音乐</span>

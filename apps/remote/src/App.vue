@@ -6,7 +6,7 @@ const features = ['播放 / 暂停', '上一首 / 下一首', '进度与音量',
   <div class="remote-shell">
     <header class="remote-header">
       <div>
-        <p class="eyebrow">MMIX / REMOTE</p>
+        <p class="eyebrow">Mmix / REMOTE</p>
         <h1>手机遥控</h1>
       </div>
       <span class="status-pill">
@@ -49,7 +49,7 @@ const features = ['播放 / 暂停', '上一首 / 下一首', '进度与音量',
     </main>
 
     <footer class="remote-footer">
-      <span>MMIX</span>
+      <span>Mmix</span>
       <span>LAN ONLY · M0 SKELETON</span>
     </footer>
   </div>

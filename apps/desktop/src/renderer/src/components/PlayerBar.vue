@@ -90,7 +90,7 @@ function cycleSpeed(): void {
       </div>
       <div class="player-meta" @click="player.openNowPlaying()">
         <strong>{{ player.track?.title ?? '未播放' }}</strong>
-        <small>{{ player.track?.artists.join(' / ') ?? 'MMIX' }}</small>
+        <small>{{ player.track?.artists.join(' / ') ?? 'Mmix' }}</small>
         <span v-if="player.queue" class="queue-label">
           {{ player.queue.title }} · {{ player.queue.currentIndex + 1 }}/{{ player.queue.total }} ·
           {{ player.queueSourceLabel }}

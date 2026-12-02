@@ -1,4 +1,4 @@
-# MMIX
+# Mmix
 
 **A desktop-first personal music hub**: pull NetEase Cloud Music, local files and future sources into one playback queue, then cast it to this machine or a Xiaomi AI speaker.
 
@@ -16,6 +16,7 @@ Status: M1 NetEase playback · M2 local scan & playback · M3 Xiaomi speaker · 
 - [Runtime architecture](#runtime-architecture)
 - [Requirements](#requirements)
 - [Getting started](#getting-started)
+- [Packaging and release](#packaging-and-release)
 - [Configuration](#configuration)
 - [Usage](#usage)
 - [Project layout](#project-layout)
@@ -89,7 +90,7 @@ Global shortcuts:
 - Device page with volume control, play, pause and device probing
 - 10-second MP3 test tone with real playback-state readback
 - LAN media address selection, persisted across restarts
-- Casts the whole MMIX queue to the speaker
+- Casts the whole Mmix queue to the speaker
 - Live switching between local player and speaker while keeping track, queue, position, volume and speed
 - Smooth position ticking while casting, freeze on pause, seek on drag
 - Local and device volume are kept separate and synced according to the switch direction
@@ -102,7 +103,8 @@ Global shortcuts:
 | Core service    | Node.js + Fastify                                |
 | Database        | SQLite + Drizzle ORM                             |
 | Package manager | pnpm workspace                                   |
-| Build           | electron-vite / tsc                              |
+| Build           | electron-vite / tsc / esbuild                    |
+| Distribution    | electron-builder (NSIS + portable)               |
 | Tests           | Vitest                                           |
 | Audio metadata  | `music-metadata`                                 |
 | MP3 test tone   | `@breezystack/lamejs`                            |
@@ -155,8 +157,72 @@ pnpm smoke:core       # start the Core service and call /api/v1/health
 pnpm smoke:m1         # verify anonymous session, QR creation and API auth
 pnpm build:packages   # build packages/* only
 pnpm build            # build everything
-pnpm --filter @mmix/desktop package:win   # package a Windows installer and portable build
+pnpm package:win      # produce the Windows installer and the portable single-file build
 ```
+
+## Packaging and release
+
+```bash
+pnpm package:win
+```
+
+Artifacts land in `apps/desktop/release/`:
+
+| File                          | Notes                                                  | Size (x64 / 0.1.0) |
+| ----------------------------- | ------------------------------------------------------ | ------------------ |
+| `Mmix-<version>-setup.exe`    | NSIS installer with a wizard                           | ~101 MB            |
+| `Mmix-<version>-portable.exe` | Single-file portable build, double click to run        | ~92 MB             |
+| `win-unpacked/`               | Unpacked directory, useful for troubleshooting startup | ~310 MB            |
+
+Size is dominated by the Electron runtime; everything Mmix adds is under 25 MB.
+
+### Installer wizard
+
+`oneClick: false`, so the installer is a classic assisted wizard:
+
+1. **Install mode** — current user (default, installs to `%LOCALAPPDATA%\Programs\Mmix`, no admin rights) or all users (UAC elevation);
+2. **Install location** — custom path, with an automatic `Mmix` subfolder;
+3. **Additional tasks** — optional "Create a desktop shortcut" checkbox (custom page, see `assets/installer.nsh`);
+4. **Installing**;
+5. **Finish** — optional "Run Mmix" checkbox.
+
+The Start menu shortcut is always created. Uninstalling removes the Start menu entry, the desktop shortcut and the install directory, but keeps your data in `%APPDATA%\Mmix` (`deleteAppDataOnUninstall: false`).
+
+Silent installs work too, and still create the desktop shortcut:
+
+```powershell
+.\Mmix-0.1.0-setup.exe /S /D=D:\Apps\Mmix
+& "D:\Apps\Mmix\Uninstall Mmix.exe" /S
+```
+
+Packaging design decisions:
+
+- **No bundled node.exe**: the packaged Core service runs on Electron's own Node runtime (`ELECTRON_RUN_AS_NODE=1`), so it never conflicts with a Node version installed on the user's machine.
+- **One file for the server**: `pnpm build:server` uses esbuild to bundle `packages/server` and all its JavaScript dependencies into `resources/server/index.cjs`. Only `better-sqlite3` (native) and `netease-cloud-music-api-alger` (heavy dynamic requires) ship as real directories, about 13 MB in total.
+- **No native rebuild for Electron**: since 13.x `better-sqlite3` uses N-API and ships `prebuilds/`, so the same binary works under Node and Electron — `pnpm dev` and vitest share it.
+- **No dependencies inside asar**: `vue` / `pinia` / `naive-ui` live in devDependencies and are fully bundled by Vite, keeping `app.asar` at roughly 0.8 MB.
+- The server runtime directory is copied into `resources/server` by `apps/desktop/scripts/after-pack.cjs`, because electron-builder always ignores `**/node_modules/**`.
+- Database migrations ship in `resources/server/migrations` and are located through `MMIX_MIGRATIONS_DIR`.
+
+Icons are generated from `apps/desktop/assets/icon-source.png` by `pnpm build:icons` (`pnpm package:win` runs it automatically):
+
+| File                               | Purpose                                                               |
+| ---------------------------------- | --------------------------------------------------------------------- |
+| `assets/icon.ico`                  | Sizes 16/24/32/48/64/128/256, embedded into the exe and the installer |
+| `assets/icon.png`                  | 1024×1024 master icon, rounded with transparent outer corners         |
+| `assets/icon-<n>.png`              | 16/24/32/48/64/128/256/512 for window icons and docs                  |
+| `src/renderer/src/assets/logo.png` | 128×128 brand mark for the header and the boot screen                 |
+
+The script crops the glyph bounding box into a square (8% breathing room) and applies a 22% rounded mask, so it stays legible at 16px instead of turning into a black square. The source artwork has an opaque black background; everything outside the rounded rect is cut to transparent.
+
+The first packaging run downloads Electron and the NSIS toolchain. Behind a slow network use a mirror:
+
+```bash
+$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder/"
+pnpm package:win
+```
+
+> No code signing certificate is configured yet, so both `setup.exe` and `portable.exe` show up as an unknown publisher and SmartScreen will warn once. The icon is embedded in the app exe, the installer and the uninstaller; if Explorer still shows an old icon it is the icon cache — run `ie4uinit.exe -show` or restart Explorer.
 
 ## Configuration
 
@@ -176,6 +242,7 @@ The desktop app injects these variables for you; you only need them when startin
 | `MMIX_MUSIC_DIR`       | no       | user `Music` folder                                              | Default local music root                                                   |
 | `MMIX_ALLOWED_ORIGINS` | no       | `http://localhost:5173,http://127.0.0.1:5173`                    | CORS allow-list, comma separated                                           |
 | `MMIX_LOG_LEVEL`       | no       | `info`                                                           | pino log level                                                             |
+| `MMIX_MIGRATIONS_DIR`  | no       | `packages/database/migrations`                                   | Migration folder; injected by the main process when packaged               |
 | `MMIX_VERSION`         | no       | `0.1.0`                                                          | Version returned by the health check                                       |
 
 Data files (inside Electron `userData` for the desktop app):

@@ -12,6 +12,9 @@ export default tseslint.config(
       '**/coverage/**',
       '**/*.d.ts',
       'docs/**',
+      // 打包产物：esbuild 打出的服务端单文件与分发目录
+      'apps/desktop/resources/**',
+      'apps/desktop/release/**',
     ],
   },
   js.configs.recommended,

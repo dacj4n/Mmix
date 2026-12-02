@@ -2,6 +2,7 @@
 import { darkTheme, NConfigProvider } from 'naive-ui';
 import { nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import logoUrl from './assets/logo.png';
 import NowPlaying from './components/NowPlaying.vue';
 import PlayerBar from './components/PlayerBar.vue';
 import PlayerFeedback from './components/PlayerFeedback.vue';
@@ -220,15 +221,15 @@ onMounted(() => {
 <template>
   <n-config-provider :theme="darkTheme">
     <div v-if="!auth.initialized" class="boot-screen">
-      <div class="boot-mark">M</div>
-      <p>正在连接 MMIX Core…</p>
+      <img class="boot-mark" :src="logoUrl" alt="Mmix" />
+      <p>正在连接 Mmix Core…</p>
     </div>
 
     <div v-else class="app">
       <header class="app-header" @dblclick="onHeaderDoubleClick">
-        <router-link class="app-brand" to="/" aria-label="MMIX 首页">
-          <span class="app-logo">M</span>
-          <span class="app-name">MMIX</span>
+        <router-link class="app-brand" to="/" aria-label="Mmix 首页">
+          <img class="app-logo" :src="logoUrl" alt="Mmix" />
+          <span class="app-name">Mmix</span>
         </router-link>
 
         <div class="app-actions">
@@ -332,16 +333,11 @@ onMounted(() => {
 }
 
 .boot-mark {
-  display: grid;
   width: 54px;
   height: 54px;
-  place-items: center;
-  border: 1px solid rgba(34, 197, 94, 0.38);
   border-radius: 15px;
-  background: linear-gradient(145deg, rgba(34, 197, 94, 0.18), rgba(20, 21, 24, 0.9));
-  color: #dbffe8;
-  font-size: 23px;
-  font-weight: 750;
+  object-fit: cover;
+  box-shadow: 0 10px 30px rgba(56, 189, 248, 0.28);
   animation: boot-breathe 2s ease-in-out infinite;
 }
 
@@ -379,16 +375,11 @@ onMounted(() => {
 }
 
 .app-logo {
-  display: grid;
   width: 30px;
   height: 30px;
-  place-items: center;
-  border: 1px solid rgba(34, 197, 94, 0.36);
   border-radius: 9px;
-  background: linear-gradient(145deg, rgba(34, 197, 94, 0.18), rgba(18, 19, 21, 0.9));
-  color: #d9ffe7;
-  font-size: 14px;
-  font-weight: 800;
+  object-fit: cover;
+  box-shadow: 0 4px 14px rgba(56, 189, 248, 0.24);
 }
 
 .app-name {

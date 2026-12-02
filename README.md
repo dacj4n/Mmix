@@ -1,4 +1,4 @@
-# MMIX
+# Mmix
 
 **一个桌面优先的个人音乐中枢**：把网易云、本地音乐等音源收进同一个播放队列，再投放到本机或小爱音箱。
 
@@ -16,6 +16,7 @@
 - [运行架构](#运行架构)
 - [环境要求](#环境要求)
 - [快速开始](#快速开始)
+- [打包发布](#打包发布)
 - [配置](#配置)
 - [使用指南](#使用指南)
 - [目录结构](#目录结构)
@@ -89,7 +90,7 @@
 - 设备页支持音量控制、播放、暂停、识别设备
 - 10 秒 MP3 测试音，并回读真实播放状态
 - 局域网媒体网关地址选择与持久化
-- 当前 MMIX 队列整体投放到小爱音箱
+- 当前 Mmix 队列整体投放到小爱音箱
 - 本机 / 小爱音箱实时切换，保留歌曲、队列、进度、音量、倍速
 - 投放状态下进度平滑推进、暂停冻结、拖动跳转
 - 本机音量与设备音量分离，切换时按规则同步
@@ -102,7 +103,8 @@
 | Core Service   | Node.js + Fastify                                |
 | 数据库         | SQLite + Drizzle ORM                             |
 | 包管理         | pnpm workspace                                   |
-| 构建           | electron-vite / tsc                              |
+| 构建           | electron-vite / tsc / esbuild                    |
+| 分发           | electron-builder（NSIS + portable）              |
 | 测试           | Vitest                                           |
 | 音频元数据     | `music-metadata`                                 |
 | MP3 测试音编码 | `@breezystack/lamejs`                            |
@@ -155,8 +157,72 @@ pnpm smoke:core       # 启动 Core Service 并请求 /api/v1/health
 pnpm smoke:m1         # 验证匿名登录态、二维码创建与接口鉴权
 pnpm build:packages   # 只编译 packages/*
 pnpm build            # 全仓库构建
-pnpm --filter @mmix/desktop package:win   # 打包 Windows 安装包与免安装版
+pnpm package:win      # 一键产出 Windows 安装包与便携版单文件
 ```
+
+## 打包发布
+
+```bash
+pnpm package:win
+```
+
+产物在 `apps/desktop/release/`：
+
+| 文件                          | 说明                             | 体积（x64 / 0.1.0） |
+| ----------------------------- | -------------------------------- | ------------------- |
+| `Mmix-<version>-setup.exe`    | NSIS 安装包，向导式安装          | 约 101 MB           |
+| `Mmix-<version>-portable.exe` | 单文件便携版，双击即用，无需安装 | 约 92 MB            |
+| `win-unpacked/`               | 未压缩目录，便于排查启动问题     | 约 310 MB           |
+
+体积基本由 Electron 运行时决定，其余部分合计不足 25 MB。
+
+### 安装向导
+
+`oneClick: false` 的辅助安装向导，页面顺序：
+
+1. **安装模式**：为当前用户安装（默认，装到 `%LOCALAPPDATA%\Programs\Mmix`，免管理员权限）/ 为所有用户安装（需要 UAC 提权）；
+2. **选择安装位置**：可自定义路径，并自动补一级 `Mmix` 子目录；
+3. **选择附加任务**：勾选「创建桌面快捷方式」（自定义页，见 `assets/installer.nsh`）；
+4. **安装进度**；
+5. **完成**：可勾选「运行 Mmix」直接启动。
+
+开始菜单快捷方式总会创建，卸载时连同桌面快捷方式与安装目录一并清理（`deleteAppDataOnUninstall: false`，保留 `%APPDATA%\Mmix` 里的播放数据）。
+
+静默安装（部署/脚本场景）同样可用，且默认创建桌面快捷方式：
+
+```powershell
+.\Mmix-0.1.0-setup.exe /S /D=D:\Apps\Mmix
+& "D:\Apps\Mmix\Uninstall Mmix.exe" /S
+```
+
+打包链路的关键设计：
+
+- **不额外附带 node.exe**：安装包内的 Core Service 用 Electron 自带的 Node 运行时启动（`ELECTRON_RUN_AS_NODE=1`），因此不会和用户机器上的 Node 版本冲突。
+- **服务端只打一个文件**：`pnpm build:server` 用 esbuild 把 `packages/server` 及其全部依赖打成 `resources/server/index.cjs`，只有 `better-sqlite3`（原生）与 `netease-cloud-music-api-alger`（大量动态 require）以真实目录随包分发，合计约 13 MB。
+- **不需要为 Electron 重编译原生模块**：`better-sqlite3` 自 13.x 起改用 N-API 并自带 `prebuilds/`，Node 与 Electron 通用；这也让 `pnpm dev` 与 vitest 共用同一份二进制。
+- **依赖不进 asar**：桌面端把 `vue` / `pinia` / `naive-ui` 放在 devDependencies，渲染层由 Vite 全量打包，`app.asar` 只有约 0.8 MB。
+- 服务端运行时目录由 `apps/desktop/scripts/after-pack.cjs` 在打包后整目录拷入 `resources/server`（electron-builder 会强制忽略 `**/node_modules/**`）。
+- 数据库迁移文件随包放在 `resources/server/migrations`，由 `MMIX_MIGRATIONS_DIR` 指向。
+
+图标以 `apps/desktop/assets/icon-source.png` 为母版，由 `pnpm build:icons` 生成（`pnpm package:win` 会自动执行）：
+
+| 文件                               | 用途                                               |
+| ---------------------------------- | -------------------------------------------------- |
+| `assets/icon.ico`                  | 16/24/32/48/64/128/256 多尺寸，内嵌到 exe 与安装包 |
+| `assets/icon.png`                  | 1024×1024 主图标，圆角、外部透明                   |
+| `assets/icon-<n>.png`              | 16/24/32/48/64/128/256/512，窗口图标与文档用       |
+| `src/renderer/src/assets/logo.png` | 128×128，界面头部与启动屏的品牌标识                |
+
+脚本会先按字形包围盒裁成正方形（留 8% 呼吸空间）再套 22% 圆角遮罩，因此在 16px 下也不会糊成一块黑方块。母版是纯黑底设计，圆角以外的区域会被抠成透明。
+
+首次打包需要联网下载 Electron 与 NSIS 工具链；国内网络建议设置镜像：
+
+```bash
+$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder/"
+pnpm package:win
+```
+
+> 当前未配置代码签名，`setup.exe` 与 `portable.exe` 都会是「未知发布者」，Windows SmartScreen 会拦截一次。图标已内嵌到 exe、安装包与卸载程序；如果资源管理器仍显示旧图标，通常是图标缓存，执行 `ie4uinit.exe -show` 或重启资源管理器即可。
 
 ## 配置
 
@@ -176,6 +242,7 @@ pnpm --filter @mmix/desktop package:win   # 打包 Windows 安装包与免安装
 | `MMIX_MUSIC_DIR`       | 否   | 用户 `Music` 目录                             | 默认本地音乐根目录                           |
 | `MMIX_ALLOWED_ORIGINS` | 否   | `http://localhost:5173,http://127.0.0.1:5173` | CORS 白名单，逗号分隔                        |
 | `MMIX_LOG_LEVEL`       | 否   | `info`                                        | pino 日志级别                                |
+| `MMIX_MIGRATIONS_DIR`  | 否   | `packages/database/migrations`                | 数据库迁移目录，打包后由主进程注入           |
 | `MMIX_VERSION`         | 否   | `0.1.0`                                       | 健康检查返回的版本号                         |
 
 数据文件（桌面端位于 Electron `userData` 目录）：

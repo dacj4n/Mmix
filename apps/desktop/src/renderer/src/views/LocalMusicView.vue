@@ -43,7 +43,7 @@ onUnmounted(() => {
       <div>
         <p class="eyebrow">LOCAL MUSIC</p>
         <h2>本地音乐</h2>
-        <p>扫描本地文件夹，所有歌曲都进入 MMIX 统一播放队列。</p>
+        <p>扫描本地文件夹，所有歌曲都进入 Mmix 统一播放队列。</p>
       </div>
       <div class="head-actions">
         <button

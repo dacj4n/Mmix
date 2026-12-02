@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as schema from './schema.js';
 
@@ -32,7 +32,11 @@ export function openDatabase(databasePath: string): DatabaseHandle {
 }
 
 export function runMigrations(handle: DatabaseHandle): void {
-  const migrationsFolder = fileURLToPath(new URL('../migrations', import.meta.url));
+  // 打包成单文件后 import.meta.url 不再指向 packages/database/dist，
+  // 因此允许部署方用 MMIX_MIGRATIONS_DIR 显式指定迁移目录。
+  const migrationsFolder = process.env.MMIX_MIGRATIONS_DIR
+    ? resolve(process.env.MMIX_MIGRATIONS_DIR)
+    : fileURLToPath(new URL('../migrations', import.meta.url));
   migrate(handle.db, { migrationsFolder });
 }
 

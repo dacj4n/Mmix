@@ -15,6 +15,9 @@ __pycache__/
 venv/
 *.tsbuildinfo
 
+# 排除服务端运行时打包产物（由 scripts/build-server.mjs 生成）
+apps/desktop/resources/server/
+
 # 排除本地运行数据
 *.db
 *.db-shm

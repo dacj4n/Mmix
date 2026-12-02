@@ -20,12 +20,34 @@ let mainWindow: BrowserWindow | null = null;
 let coreRuntime: CoreRuntime | null = null;
 let coreConfig: CoreConfigPayload = { url: null, token: null, error: null };
 
+function serverDirPath(): string {
+  return join(process.resourcesPath, 'server');
+}
+
 function serverEntryPath(): string {
   if (app.isPackaged) {
-    return join(process.resourcesPath, 'server', 'index.js');
+    return join(serverDirPath(), 'index.cjs');
   }
 
   return resolve(app.getAppPath(), '../../packages/server/dist/index.js');
+}
+
+/**
+ * 打包后直接复用 Electron 自带的 Node 运行时（ELECTRON_RUN_AS_NODE），
+ * 这样安装包既不需要额外附带 node.exe，也不会和系统 Node 版本冲突。
+ */
+function coreLauncher(): { command: string; env: NodeJS.ProcessEnv } {
+  if (app.isPackaged) {
+    return {
+      command: process.execPath,
+      env: {
+        ELECTRON_RUN_AS_NODE: '1',
+        MMIX_MIGRATIONS_DIR: join(serverDirPath(), 'migrations'),
+      },
+    };
+  }
+
+  return { command: process.env.MMIX_NODE_BINARY ?? 'node', env: {} };
 }
 
 function loadMasterKey(): string {
@@ -62,9 +84,11 @@ function startCore(): Promise<CoreRuntime> {
     const token = randomBytes(32).toString('hex');
     const rendererUrl = process.env.ELECTRON_RENDERER_URL;
     const rendererOrigin = rendererUrl ? new URL(rendererUrl).origin : 'http://localhost:5173';
-    const child = spawn(process.env.MMIX_NODE_BINARY ?? 'node', [entry], {
+    const launcher = coreLauncher();
+    const child = spawn(launcher.command, [entry], {
       env: {
         ...process.env,
+        ...launcher.env,
         MMIX_CORE_PORT: '0',
         MMIX_CORE_TOKEN: token,
         MMIX_MASTER_KEY: loadMasterKey(),
@@ -146,7 +170,7 @@ function createWindow(): void {
     minWidth: 1024,
     minHeight: 700,
     backgroundColor: '#09090a',
-    title: 'MMIX',
+    title: 'Mmix',
     show: false,
     frame: false,
     autoHideMenuBar: true,
@@ -219,7 +243,7 @@ function stopCore(): void {
   coreRuntime = null;
 }
 
-app.setName('MMIX');
+app.setName('Mmix');
 app.setAppUserModelId('com.mmix.app');
 Menu.setApplicationMenu(null);
 
@@ -233,7 +257,7 @@ app.whenReady().then(async () => {
     const message = error instanceof Error ? error.message : String(error);
     coreConfig = { url: null, token: null, error: message };
     registerIpc();
-    dialog.showErrorBox('MMIX 启动失败', message);
+    dialog.showErrorBox('Mmix 启动失败', message);
     app.quit();
   }
 });

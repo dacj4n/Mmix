@@ -168,7 +168,7 @@ onUnmounted(stopPolling);
       <div>
         <p class="eyebrow">DEVICES</p>
         <h2>设备与媒体网关</h2>
-        <p>小米账号和设备控制独立于音乐音源；播放队列由 MMIX 统一管理。</p>
+        <p>小米账号和设备控制独立于音乐音源；播放队列由 Mmix 统一管理。</p>
       </div>
     </section>
 
@@ -381,7 +381,7 @@ onUnmounted(stopPolling);
           :disabled="!player.session"
           @click="castCurrentQueue"
         >
-          播放 MMIX 队列到此设备
+          播放 Mmix 队列到此设备
         </button>
         <button
           v-if="player.session?.targetType === 'device'"

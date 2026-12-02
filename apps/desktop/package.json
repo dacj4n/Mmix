@@ -2,21 +2,22 @@
   "name": "@mmix/desktop",
   "version": "0.1.0",
   "private": true,
+  "description": "Mmix - personal music hub for NetEase, local files and Xiaomi speakers",
+  "author": "Mmix",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "vue-tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.node.json",
     "start": "electron-vite preview",
-    "package:win": "pnpm build && electron-builder --win"
+    "package:dir": "electron-vite build && electron-builder --win --dir",
+    "package:win": "electron-vite build && electron-builder --win"
   },
-  "dependencies": {
+  "devDependencies": {
     "naive-ui": "^2.41.0",
     "pinia": "^3.0.0",
     "vue": "^3.5.0",
-    "vue-router": "^4.5.0"
-  },
-  "devDependencies": {
+    "vue-router": "^4.5.0",
     "@vitejs/plugin-vue": "^5.2.0",
     "electron": "^40.0.0",
     "electron-builder": "^26.0.0",
@@ -27,18 +28,61 @@
   },
   "build": {
     "appId": "com.mmix.app",
-    "productName": "MMIX",
+    "productName": "Mmix",
+    "copyright": "Mmix",
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "assets"
     },
+    "asar": true,
+    "compression": "maximum",
     "files": [
-      "out/**/*"
+      "out/**/*",
+      "!**/*.map",
+      "!**/*.ts"
+    ],
+    "afterPack": "./scripts/after-pack.cjs",
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
     ],
     "win": {
+      "icon": "assets/icon.ico",
       "target": [
-        "nsis",
-        "portable"
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico",
+      "include": "assets/installer.nsh",
+      "shortcutName": "Mmix",
+      "uninstallDisplayName": "Mmix ${version}",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "${productName}-${version}-setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-portable.${ext}",
+      "requestExecutionLevel": "user"
     }
   }
 }
