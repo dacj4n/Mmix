@@ -8,6 +8,12 @@
 Status: M1 NetEase playback · M2 local scan & playback · M3 Xiaomi speaker · M4 live local/speaker switching — all done
 ```
 
+<p align="center">
+  <a href="https://github.com/dacj4n/Mmix">
+    <img src="apps/desktop/assets/icon.png" alt="Mmix" width="420" />
+  </a>
+</p>
+
 ## Table of contents
 
 - [Design principles](#design-principles)

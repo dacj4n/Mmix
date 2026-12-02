@@ -8,6 +8,12 @@
 当前状态：M1 网易云播放链路 · M2 本地音乐扫描与播放 · M3 小爱音箱接入 · M4 本机/音箱实时切换 —— 均已完成
 ```
 
+<p align="center">
+  <a href="https://github.com/dacj4n/Mmix">
+    <img src="apps/desktop/assets/icon.png" alt="Mmix" width="420" />
+  </a>
+</p>
+
 ## 目录
 
 - [核心理念](#核心理念)
