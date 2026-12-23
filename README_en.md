@@ -22,7 +22,6 @@ Status: M1 NetEase playback · M2 local scan & playback · M3 Xiaomi speaker · 
 - [Runtime architecture](#runtime-architecture)
 - [Requirements](#requirements)
 - [Getting started](#getting-started)
-- [Packaging and release](#packaging-and-release)
 - [Configuration](#configuration)
 - [Usage](#usage)
 - [Project layout](#project-layout)
@@ -172,78 +171,6 @@ pnpm build            # build everything
 pnpm package:win      # produce the Windows installer and the portable single-file build
 ```
 
-## Packaging and release
-
-```bash
-pnpm package:win
-```
-
-Artifacts land in `apps/desktop/release/`:
-
-| File                           | Notes                                                  | Size (x64 / v0.2) |
-| ------------------------------ | ------------------------------------------------------ | ----------------- |
-| `Mmix-v<version>-setup.exe`    | NSIS installer with a wizard                           | ~101 MB           |
-| `Mmix-v<version>-portable.exe` | Single-file portable build, double click to run        | ~92 MB            |
-| `win-unpacked/`                | Unpacked directory, useful for troubleshooting startup | ~310 MB           |
-
-There is a single source of truth for the version: `version` in `apps/desktop/package.json` (must be valid semver, e.g. `0.2.0`). The packaging script derives the display tag (`0.2.0` → `v0.2`) and injects it as `MMIX_VERSION_TAG`, so:
-
-- artifact file names carry the version (`Mmix-v0.2-setup.exe`);
-- the window title is `Mmix v0.2`, and the header shows the same `v0.2` pill next to the brand;
-- the exe reports FileVersion `0.2.0` and ProductVersion `0.2.0.0`.
-
-Bumping a release means editing that one field.
-
-Size is dominated by the Electron runtime; everything Mmix adds is under 25 MB.
-
-### Installer wizard
-
-`oneClick: false`, so the installer is a classic assisted wizard:
-
-1. **Install mode** — current user (default, installs to `%LOCALAPPDATA%\Programs\Mmix`, no admin rights) or all users (UAC elevation);
-2. **Install location** — custom path, with an automatic `Mmix` subfolder;
-3. **Additional tasks** — optional "Create a desktop shortcut" checkbox (custom page, see `assets/installer.nsh`);
-4. **Installing**;
-5. **Finish** — optional "Run Mmix" checkbox.
-
-The Start menu shortcut is always created. Uninstalling removes the Start menu entry, the desktop shortcut and the install directory, but keeps your data in `%APPDATA%\Mmix` (`deleteAppDataOnUninstall: false`).
-
-Silent installs work too, and still create the desktop shortcut:
-
-```powershell
-.\Mmix-0.2.0-setup.exe /S /D=D:\Apps\Mmix
-& "D:\Apps\Mmix\Uninstall Mmix.exe" /S
-```
-
-Packaging design decisions:
-
-- **No bundled node.exe**: the packaged Core service runs on Electron's own Node runtime (`ELECTRON_RUN_AS_NODE=1`), so it never conflicts with a Node version installed on the user's machine.
-- **One file for the server**: `pnpm build:server` uses esbuild to bundle `packages/server` and all its JavaScript dependencies into `resources/server/index.cjs`. Only `better-sqlite3` (native) and `netease-cloud-music-api-alger` (heavy dynamic requires) ship as real directories, about 13 MB in total.
-- **No native rebuild for Electron**: since 13.x `better-sqlite3` uses N-API and ships `prebuilds/`, so the same binary works under Node and Electron — `pnpm dev` and vitest share it.
-- **No dependencies inside asar**: `vue` / `pinia` / `naive-ui` live in devDependencies and are fully bundled by Vite, keeping `app.asar` at roughly 0.8 MB.
-- The server runtime directory is copied into `resources/server` by `apps/desktop/scripts/after-pack.cjs`, because electron-builder always ignores `**/node_modules/**`.
-- Database migrations ship in `resources/server/migrations` and are located through `MMIX_MIGRATIONS_DIR`.
-
-Icons are generated from `apps/desktop/assets/icon-source.png` by `pnpm build:icons` (`pnpm package:win` runs it automatically):
-
-| File                               | Purpose                                                               |
-| ---------------------------------- | --------------------------------------------------------------------- |
-| `assets/icon.ico`                  | Sizes 16/24/32/48/64/128/256, embedded into the exe and the installer |
-| `assets/icon.png`                  | 1024×1024 master icon, rounded with transparent outer corners         |
-| `assets/icon-<n>.png`              | 16/24/32/48/64/128/256/512 for window icons and docs                  |
-| `src/renderer/src/assets/logo.png` | 128×128 brand mark for the header and the boot screen                 |
-
-The script crops the glyph bounding box into a square (8% breathing room) and applies a 22% rounded mask, so it stays legible at 16px instead of turning into a black square. The source artwork has an opaque black background; everything outside the rounded rect is cut to transparent.
-
-The first packaging run downloads Electron and the NSIS toolchain. Behind a slow network use a mirror:
-
-```bash
-$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder/"
-pnpm package:win
-```
-
-> No code signing certificate is configured yet, so both `setup.exe` and `portable.exe` show up as an unknown publisher and SmartScreen will warn once. The icon is embedded in the app exe, the installer and the uninstaller; if Explorer still shows an old icon it is the icon cache — run `ie4uinit.exe -show` or restart Explorer.
-
 ## Configuration
 
 The desktop app injects these variables for you; you only need them when starting the Core service manually:
@@ -263,7 +190,6 @@ The desktop app injects these variables for you; you only need them when startin
 | `MMIX_ALLOWED_ORIGINS` | no       | `http://localhost:5173,http://127.0.0.1:5173`                    | CORS allow-list, comma separated                                           |
 | `MMIX_LOG_LEVEL`       | no       | `info`                                                           | pino log level                                                             |
 | `MMIX_MIGRATIONS_DIR`  | no       | `packages/database/migrations`                                   | Migration folder; injected by the main process when packaged               |
-| `MMIX_VERSION`         | no       | `0.1.0`                                                          | Version returned by the health check                                       |
 
 Data files (inside Electron `userData` for the desktop app):
 
@@ -340,7 +266,7 @@ Management endpoints live under `/api/v1`. Everything except `/health` requires 
 | Health          | `GET /health`                                                                                                                                                                                                                                                       |
 | Playback        | `POST /player/play`, `POST /player/queue/play`, `POST /player/next`, `POST /player/previous`, `POST /player/ended`                                                                                                                                                  |
 | Controls        | `POST /player/pause`, `POST /player/resume`, `POST /player/stop`, `POST /player/seek`, `POST /player/volume`, `POST /player/mode`, `POST /player/speed`, `POST /player/progress`                                                                                    |
-| State           | `GET /player/status`, `GET /player/queue`, `POST /player/target`                                                                                                                                                                                                    |
+| State           | `GET /player/status`, `GET /player/queue`, `POST /player/target`, `GET /player/device-status`                                                                                                                                                                       |
 | Library         | `GET /search`, `GET /playlists`, `GET /playlists/:id`, `GET /playlists/:id/tracks`, `GET /tracks/:id`, `GET /tracks/:id/lyrics`                                                                                                                                     |
 | Favorites       | `GET /favorites`, `POST /favorites`, `DELETE /favorites/:trackId`                                                                                                                                                                                                   |
 | NetEase auth    | `POST /auth/netease/qr`, `GET /auth/netease/qr/:key`, `GET /auth/netease/me`, `POST /auth/netease/cookie`, `POST /auth/netease/logout`                                                                                                                              |
@@ -359,29 +285,33 @@ GET /media/test-tone/:token speaker test tone
 
 ## Media gateway and seeking
 
-A media token is `base64url(payload).hmac-sha256`; the payload carries `sessionId`, `trackId`, `sourceType`, an issued-at and an expiry, valid for 10 minutes by default. The token is exchanged for a plain HTTP URL with query parameters.
+A media token is `base64url(payload).hmac-sha256`; the payload carries `sessionId`, `trackId`, `sourceType`, an issued-at and an expiry, valid for 15 minutes by default. The token is exchanged for a plain HTTP URL with query parameters.
 
-Seeking works because the gateway translates time into a byte range:
+Seeking prefers the device-side seek command and only falls back to the gateway's byte offset when the device cannot seek:
 
 ```text
 User drags the progress bar
   → POST /api/v1/player/seek
-  → replay command to the device: <baseUrl>/media/<token>?seek=<seconds>
-  → the speaker re-requests that URL
-  → gateway converts seek seconds + track duration + file size / upstream contentLength into a byte offset
-  → responds 206 Partial Content and streams from that offset
+  → server updates the position optimistically with a 1500ms pendingSeekTarget window
+  → calls the speaker's player_set_positon (milliseconds, media: app_android)
+  → 3 × 500ms quickPoll merges status using the 2000ms tolerance / progress-hold rules
+  → fallback when device seek is unavailable: replay <baseUrl>/media/<token>?seek=<seconds>
+  → gateway converts the offset into a byte range and responds 206 Partial Content
 ```
+
+Switching from local playback to a speaker also carries the current position: once casting succeeds the server sends one more `player_set_positon` so the speaker continues where the local player was.
 
 Support matrix:
 
-| Scenario                             | Supported   | Notes                                                                                                                          |
-| ------------------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Local file played on this machine    | Yes         | Browser `<audio>` sends `Range`; gateway returns 206                                                                           |
-| NetEase track played on this machine | Yes         | Same path                                                                                                                      |
-| Local file after casting             | Yes         | Gateway converts `?seek=` into a byte offset                                                                                   |
-| NetEase track after casting          | Conditional | Upstream Range is passed through as 206; when the upstream ignores Range the gateway skips bytes locally and still returns 206 |
+| Scenario                                                  | Supported   | Notes                                                                                                                          |
+| --------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Local file played on this machine                         | Yes         | Browser `<audio>` sends `Range`; gateway returns 206                                                                           |
+| NetEase track played on this machine                      | Yes         | Same path                                                                                                                      |
+| Seeking after casting (devices with `player_set_positon`) | Yes         | Native device seek; the progress bar does not snap back                                                                        |
+| Seeking after casting (fallback `?seek=`)                 | Conditional | Upstream Range is passed through as 206; when the upstream ignores Range the gateway skips bytes locally and still returns 206 |
+| Switching from local playback to a speaker                | Yes         | Sends a device-side seek to the current position after casting                                                                 |
 
-Accuracy limits:
+Accuracy limits of the byte-offset fallback:
 
 - Byte-ratio seeking is only accurate for near-constant bitrates. CBR MP3 is fine, VBR MP3 can be a few seconds off.
 - FLAC / AAC / OGG / Opus seeking by byte ratio is imprecise; without a frame index there is no better option for local files.
@@ -426,15 +356,15 @@ The `docs/` directory holds detailed planning documents and is not committed by 
 
 ## Troubleshooting
 
-| Symptom                                  | What to check                                                                                       |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `MMIX_CORE_TOKEN is required` on startup | Required env vars are missing when running manually; use `pnpm dev` so the desktop app injects them |
-| 401 / 403 responses                      | Bearer token mismatch, or the media token expired — cast again                                      |
-| NetEase / Xiaomi session lost            | `master.key` was regenerated; log in again                                                          |
-| No sound from the speaker                | Media address is not a LAN IP, firewall blocks the port, or devices are on different subnets        |
-| Seeking does not work after casting      | VBR or lossless source, or the upstream returns no `content-length`                                 |
-| Local track list is empty                | Folder not added or not scanned yet; check `/local/scan/status`                                     |
-| Port already in use                      | Keep the Core port at `0` (random) so the desktop app can negotiate one                             |
+| Symptom                                  | What to check                                                                                                                    |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `MMIX_CORE_TOKEN is required` on startup | Required env vars are missing when running manually; use `pnpm dev` so the desktop app injects them                              |
+| 401 / 403 responses                      | Bearer token mismatch, or the media token expired — cast again                                                                   |
+| NetEase / Xiaomi session lost            | `master.key` was regenerated; log in again                                                                                       |
+| No sound from the speaker                | Media address is not a LAN IP, firewall blocks the port, or devices are on different subnets                                     |
+| Seeking does not work after casting      | Whether the model supports `player_set_positon`; on the fallback path check VBR / lossless sources and upstream `content-length` |
+| Local track list is empty                | Folder not added or not scanned yet; check `/local/scan/status`                                                                  |
+| Port already in use                      | Keep the Core port at `0` (random) so the desktop app can negotiate one                                                          |
 
 ## License
 

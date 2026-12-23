@@ -22,7 +22,6 @@
 - [运行架构](#运行架构)
 - [环境要求](#环境要求)
 - [快速开始](#快速开始)
-- [打包发布](#打包发布)
 - [配置](#配置)
 - [使用指南](#使用指南)
 - [目录结构](#目录结构)
@@ -172,78 +171,6 @@ pnpm build            # 全仓库构建
 pnpm package:win      # 一键产出 Windows 安装包与便携版单文件
 ```
 
-## 打包发布
-
-```bash
-pnpm package:win
-```
-
-产物在 `apps/desktop/release/`：
-
-| 文件                           | 说明                             | 体积（x64 / v0.2） |
-| ------------------------------ | -------------------------------- | ------------------ |
-| `Mmix-v<version>-setup.exe`    | NSIS 安装包，向导式安装          | 约 101 MB          |
-| `Mmix-v<version>-portable.exe` | 单文件便携版，双击即用，无需安装 | 约 92 MB           |
-| `win-unpacked/`                | 未压缩目录，便于排查启动问题     | 约 310 MB          |
-
-版本号只有一个来源：`apps/desktop/package.json` 的 `version`（必须是合法 semver，如 `0.2.0`）。打包脚本会换算成展示用的 tag（`0.2.0` → `v0.2`）注入 `MMIX_VERSION_TAG`，因此：
-
-- 安装包与便携版文件名带版本号（`Mmix-v0.2-setup.exe`）；
-- 应用内窗口标题为 `Mmix v0.2`，头部品牌旁的胶囊标签同样显示 `v0.2`；
-- exe 文件属性里的 FileVersion 为 `0.2.0`，ProductVersion 为 `0.2.0.0`。
-
-发新版本只需改 `version` 一处。
-
-体积基本由 Electron 运行时决定，其余部分合计不足 25 MB。
-
-### 安装向导
-
-`oneClick: false` 的辅助安装向导，页面顺序：
-
-1. **安装模式**：为当前用户安装（默认，装到 `%LOCALAPPDATA%\Programs\Mmix`，免管理员权限）/ 为所有用户安装（需要 UAC 提权）；
-2. **选择安装位置**：可自定义路径，并自动补一级 `Mmix` 子目录；
-3. **选择附加任务**：勾选「创建桌面快捷方式」（自定义页，见 `assets/installer.nsh`）；
-4. **安装进度**；
-5. **完成**：可勾选「运行 Mmix」直接启动。
-
-开始菜单快捷方式总会创建，卸载时连同桌面快捷方式与安装目录一并清理（`deleteAppDataOnUninstall: false`，保留 `%APPDATA%\Mmix` 里的播放数据）。
-
-静默安装（部署/脚本场景）同样可用，且默认创建桌面快捷方式：
-
-```powershell
-.\Mmix-0.2.0-setup.exe /S /D=D:\Apps\Mmix
-& "D:\Apps\Mmix\Uninstall Mmix.exe" /S
-```
-
-打包链路的关键设计：
-
-- **不额外附带 node.exe**：安装包内的 Core Service 用 Electron 自带的 Node 运行时启动（`ELECTRON_RUN_AS_NODE=1`），因此不会和用户机器上的 Node 版本冲突。
-- **服务端只打一个文件**：`pnpm build:server` 用 esbuild 把 `packages/server` 及其全部依赖打成 `resources/server/index.cjs`，只有 `better-sqlite3`（原生）与 `netease-cloud-music-api-alger`（大量动态 require）以真实目录随包分发，合计约 13 MB。
-- **不需要为 Electron 重编译原生模块**：`better-sqlite3` 自 13.x 起改用 N-API 并自带 `prebuilds/`，Node 与 Electron 通用；这也让 `pnpm dev` 与 vitest 共用同一份二进制。
-- **依赖不进 asar**：桌面端把 `vue` / `pinia` / `naive-ui` 放在 devDependencies，渲染层由 Vite 全量打包，`app.asar` 只有约 0.8 MB。
-- 服务端运行时目录由 `apps/desktop/scripts/after-pack.cjs` 在打包后整目录拷入 `resources/server`（electron-builder 会强制忽略 `**/node_modules/**`）。
-- 数据库迁移文件随包放在 `resources/server/migrations`，由 `MMIX_MIGRATIONS_DIR` 指向。
-
-图标以 `apps/desktop/assets/icon-source.png` 为母版，由 `pnpm build:icons` 生成（`pnpm package:win` 会自动执行）：
-
-| 文件                               | 用途                                               |
-| ---------------------------------- | -------------------------------------------------- |
-| `assets/icon.ico`                  | 16/24/32/48/64/128/256 多尺寸，内嵌到 exe 与安装包 |
-| `assets/icon.png`                  | 1024×1024 主图标，圆角、外部透明                   |
-| `assets/icon-<n>.png`              | 16/24/32/48/64/128/256/512，窗口图标与文档用       |
-| `src/renderer/src/assets/logo.png` | 128×128，界面头部与启动屏的品牌标识                |
-
-脚本会先按字形包围盒裁成正方形（留 8% 呼吸空间）再套 22% 圆角遮罩，因此在 16px 下也不会糊成一块黑方块。母版是纯黑底设计，圆角以外的区域会被抠成透明。
-
-首次打包需要联网下载 Electron 与 NSIS 工具链；国内网络建议设置镜像：
-
-```bash
-$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder/"
-pnpm package:win
-```
-
-> 当前未配置代码签名，`setup.exe` 与 `portable.exe` 都会是「未知发布者」，Windows SmartScreen 会拦截一次。图标已内嵌到 exe、安装包与卸载程序；如果资源管理器仍显示旧图标，通常是图标缓存，执行 `ie4uinit.exe -show` 或重启资源管理器即可。
-
 ## 配置
 
 桌面端会自动注入下列环境变量，手动运行 Core Service 时才需要自己设置：
@@ -263,7 +190,6 @@ pnpm package:win
 | `MMIX_ALLOWED_ORIGINS` | 否   | `http://localhost:5173,http://127.0.0.1:5173` | CORS 白名单，逗号分隔                        |
 | `MMIX_LOG_LEVEL`       | 否   | `info`                                        | pino 日志级别                                |
 | `MMIX_MIGRATIONS_DIR`  | 否   | `packages/database/migrations`                | 数据库迁移目录，打包后由主进程注入           |
-| `MMIX_VERSION`         | 否   | `0.1.0`                                       | 健康检查返回的版本号                         |
 
 数据文件（桌面端位于 Electron `userData` 目录）：
 
@@ -340,7 +266,7 @@ docs/               规划文档（默认不提交）
 | 健康检查   | `GET /health`                                                                                                                                                                                                                                                       |
 | 播放       | `POST /player/play`、`POST /player/queue/play`、`POST /player/next`、`POST /player/previous`、`POST /player/ended`                                                                                                                                                  |
 | 控制       | `POST /player/pause`、`POST /player/resume`、`POST /player/stop`、`POST /player/seek`、`POST /player/volume`、`POST /player/mode`、`POST /player/speed`、`POST /player/progress`                                                                                    |
-| 状态       | `GET /player/status`、`GET /player/queue`、`POST /player/target`                                                                                                                                                                                                    |
+| 状态       | `GET /player/status`、`GET /player/queue`、`POST /player/target`、`GET /player/device-status`                                                                                                                                                                       |
 | 音源       | `GET /search`、`GET /playlists`、`GET /playlists/:id`、`GET /playlists/:id/tracks`、`GET /tracks/:id`、`GET /tracks/:id/lyrics`                                                                                                                                     |
 | 收藏       | `GET /favorites`、`POST /favorites`、`DELETE /favorites/:trackId`                                                                                                                                                                                                   |
 | 网易云登录 | `POST /auth/netease/qr`、`GET /auth/netease/qr/:key`、`GET /auth/netease/me`、`POST /auth/netease/cookie`、`POST /auth/netease/logout`                                                                                                                              |
@@ -359,29 +285,33 @@ GET /media/test-tone/:token 小爱音箱测试音
 
 ## 媒体网关与拖动进度
 
-媒体 token 是 `base64url(payload).hmac-sha256`，payload 里带 `sessionId`、`trackId`、`sourceType`、签发时间与过期时间，默认有效期 10 分钟。token 只换一次播放地址，设备拿到的是带查询参数的普通 HTTP URL。
+媒体 token 是 `base64url(payload).hmac-sha256`，payload 里带 `sessionId`、`trackId`、`sourceType`、签发时间与过期时间，默认有效期 15 分钟。token 只换一次播放地址，设备拿到的是带查询参数的普通 HTTP URL。
 
-拖动进度之所以能生效，是因为网关把「时间」翻译成了「字节区间」：
+拖动进度优先使用设备端 seek，只有在设备端 seek 不可用时才回退到媒体网关的字节偏移：
 
 ```text
 用户拖动
   → POST /api/v1/player/seek
-  → 重新对设备下发播放命令：<baseUrl>/media/<token>?seek=<秒>
-  → 音箱重新请求该 URL
-  → 网关用seek 秒数 + 歌曲时长 + 文件大小/上游 contentLength 换算字节偏移
-  → 返回 206 Partial Content，从该偏移开始推流
+  → 服务端乐观更新位置，记录 pendingSeekTarget 与 1500ms 对账窗口
+  → 调用小爱设备端 player_set_positon（毫秒，media: app_android）
+  → 3 × 500ms quickPoll 回读状态，按 2000ms 容差与进度保持规则合并
+  → 设备端不可用时回退：重新下发 <baseUrl>/media/<token>?seek=<秒>
+  → 网关换算字节偏移并返回 206 Partial Content
 ```
+
+从本机播放切换到小爱音箱时也会把当前进度带到音箱：投放成功后服务端额外下发一次 `player_set_positon`，让音箱从本机正在播放的位置继续。
 
 支持情况：
 
-| 场景               | 支持   | 说明                                                               |
-| ------------------ | ------ | ------------------------------------------------------------------ |
-| 本机播放本地音乐   | 是     | 浏览器 `<audio>` 原生发 `Range`，网关返回 206                      |
-| 本机播放网易云     | 是     | 同上                                                               |
-| 投放后播放本地音乐 | 是     | 网关处理 `?seek=` 换算字节偏移                                     |
-| 投放后播放网易云   | 有条件 | 上游支持 Range 时透传 206；上游忽略 Range 时网关本地跳字节并回 206 |
+| 场景                                           | 支持   | 说明                                                               |
+| ---------------------------------------------- | ------ | ------------------------------------------------------------------ |
+| 本机播放本地音乐                               | 是     | 浏览器 `<audio>` 原生发 `Range`，网关返回 206                      |
+| 本机播放网易云                                 | 是     | 同上                                                               |
+| 投放后拖动（支持 `player_set_positon` 的机型） | 是     | 设备端直接定位，进度条不回弹                                       |
+| 投放后拖动（回退 `?seek=`）                    | 有条件 | 上游支持 Range 时透传 206；上游忽略 Range 时网关本地跳字节并回 206 |
+| 本机播放切换到音箱                             | 是     | 投放后按当前进度在设备端 seek                                      |
 
-已知精度边界：
+回退到字节偏移时的已知精度边界：
 
 - 按字节比例定位只在接近恒定码率时准确，CBR MP3 基本可用，VBR MP3 可能有几秒误差。
 - FLAC / AAC / OGG / Opus 按字节比例跳转不精确，本地文件没有帧索引时无法做得更好。
@@ -426,15 +356,15 @@ M4  播放队列投放与本机/音箱实时切换   已完成
 
 ## 故障排查
 
-| 现象                                   | 排查方向                                                      |
-| -------------------------------------- | ------------------------------------------------------------- |
-| 启动即报 `MMIX_CORE_TOKEN is required` | 手动运行时缺少必填环境变量；用 `pnpm dev` 由桌面端注入        |
-| 接口 401 / 403                         | Bearer token 不匹配，或媒体 token 过期，重新投放即可          |
-| 网易云 / 小米登录态丢失                | `master.key` 被重建，重新登录                                 |
-| 音箱无声音                             | 媒体地址是否为局域网 IP、防火墙是否放行、电脑与音箱是否同网段 |
-| 投放后拖动无效                         | 音源是否为 VBR / 无损格式；上游是否返回 `content-length`      |
-| 本地歌曲列表为空                       | 文件夹未添加或未扫描，检查 `/local/scan/status`               |
-| 端口被占用                             | Core 端口设为 `0`（随机）由桌面端自动协商                     |
+| 现象                                   | 排查方向                                                                                                  |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| 启动即报 `MMIX_CORE_TOKEN is required` | 手动运行时缺少必填环境变量；用 `pnpm dev` 由桌面端注入                                                    |
+| 接口 401 / 403                         | Bearer token 不匹配，或媒体 token 过期，重新投放即可                                                      |
+| 网易云 / 小米登录态丢失                | `master.key` 被重建，重新登录                                                                             |
+| 音箱无声音                             | 媒体地址是否为局域网 IP、防火墙是否放行、电脑与音箱是否同网段                                             |
+| 投放后拖动无效                         | 机型是否支持 `player_set_positon`；回退路径下检查音源是否为 VBR / 无损格式、上游是否返回 `content-length` |
+| 本地歌曲列表为空                       | 文件夹未添加或未扫描，检查 `/local/scan/status`                                                           |
+| 端口被占用                             | Core 端口设为 `0`（随机）由桌面端自动协商                                                                 |
 
 ## 许可证
 
