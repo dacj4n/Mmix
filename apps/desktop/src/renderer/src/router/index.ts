@@ -6,6 +6,7 @@ import LocalMusicView from '../views/LocalMusicView.vue';
 import LoginView from '../views/LoginView.vue';
 import PlaylistView from '../views/PlaylistView.vue';
 import SearchView from '../views/SearchView.vue';
+import SettingsView from '../views/SettingsView.vue';
 
 export const router = createRouter({
   history: createWebHashHistory(),
@@ -44,6 +45,11 @@ export const router = createRouter({
       path: '/login',
       name: 'login',
       component: LoginView,
+    },
+    {
+      path: '/settings',
+      name: 'settings',
+      component: SettingsView,
     },
   ],
 });

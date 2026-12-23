@@ -14,6 +14,19 @@ const api = {
       isPackaged: boolean;
     }>,
   pickLocalFolder: () => ipcRenderer.invoke('mmix:pick-local-folder') as Promise<string | null>,
+  checkUpdates: () =>
+    ipcRenderer.invoke('mmix:check-updates') as Promise<{
+      currentVersion: string;
+      latestVersion: string | null;
+      hasUpdate: boolean;
+      releaseUrl: string | null;
+      releaseName?: string;
+      publishedAt?: string;
+      notes?: string;
+      checkedAt: string;
+      error?: string;
+    }>,
+  openExternal: (url: string) => ipcRenderer.invoke('mmix:open-external', url) as Promise<boolean>,
   windowControls: {
     minimize: () => ipcRenderer.invoke('mmix:window-minimize') as Promise<void>,
     toggleMaximize: () => ipcRenderer.invoke('mmix:window-toggle-maximize') as Promise<boolean>,

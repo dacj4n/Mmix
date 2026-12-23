@@ -101,6 +101,12 @@
 - 投放状态下进度平滑推进、暂停冻结、拖动跳转
 - 本机音量与设备音量分离，切换时按规则同步
 
+### 设置与更新
+
+- 顶部进入 **设置**，查看当前版本
+- 点击 **检查更新** 读取 GitHub `dacj4n/Mmix` 的最新 Release（没有 Release 时回退到最新 Tag）
+- 发现新版本可直接打开 GitHub 下载页；检查更新只读取公开版本信息，不上传本地数据
+
 ## 技术栈
 
 | 层             | 选型                                             |
@@ -174,17 +180,17 @@ pnpm package:win
 
 产物在 `apps/desktop/release/`：
 
-| 文件                           | 说明                             | 体积（x64 / v0.1） |
+| 文件                           | 说明                             | 体积（x64 / v0.2） |
 | ------------------------------ | -------------------------------- | ------------------ |
 | `Mmix-v<version>-setup.exe`    | NSIS 安装包，向导式安装          | 约 101 MB          |
 | `Mmix-v<version>-portable.exe` | 单文件便携版，双击即用，无需安装 | 约 92 MB           |
 | `win-unpacked/`                | 未压缩目录，便于排查启动问题     | 约 310 MB          |
 
-版本号只有一个来源：`apps/desktop/package.json` 的 `version`（必须是合法 semver，如 `0.1.0`）。打包脚本会换算成展示用的 tag（`0.1.0` → `v0.1`）注入 `MMIX_VERSION_TAG`，因此：
+版本号只有一个来源：`apps/desktop/package.json` 的 `version`（必须是合法 semver，如 `0.2.0`）。打包脚本会换算成展示用的 tag（`0.2.0` → `v0.2`）注入 `MMIX_VERSION_TAG`，因此：
 
-- 安装包与便携版文件名带版本号（`Mmix-v0.1-setup.exe`）；
-- 应用内窗口标题为 `Mmix v0.1`，头部品牌旁的胶囊标签同样显示 `v0.1`；
-- exe 文件属性里的 FileVersion 为 `0.1.0`，ProductVersion 为 `0.1.0.0`。
+- 安装包与便携版文件名带版本号（`Mmix-v0.2-setup.exe`）；
+- 应用内窗口标题为 `Mmix v0.2`，头部品牌旁的胶囊标签同样显示 `v0.2`；
+- exe 文件属性里的 FileVersion 为 `0.2.0`，ProductVersion 为 `0.2.0.0`。
 
 发新版本只需改 `version` 一处。
 
@@ -205,7 +211,7 @@ pnpm package:win
 静默安装（部署/脚本场景）同样可用，且默认创建桌面快捷方式：
 
 ```powershell
-.\Mmix-0.1.0-setup.exe /S /D=D:\Apps\Mmix
+.\Mmix-0.2.0-setup.exe /S /D=D:\Apps\Mmix
 & "D:\Apps\Mmix\Uninstall Mmix.exe" /S
 ```
 
@@ -298,6 +304,12 @@ media-config.json   已选择的局域网媒体地址
 8. 在播放条上用 **音箱 / 本机** 按钮实时切换目标
 
 不要使用 `127.0.0.1` 作为投放地址，音箱无法访问电脑的回环地址。
+
+### 设置与检查更新
+
+1. 顶部进入 **设置**，确认当前版本
+2. 点击 **检查更新** 查看 GitHub 最新版本
+3. 如有新版本，点击 **前往 GitHub 下载** 打开 Release 页面
 
 ## 目录结构
 

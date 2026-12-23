@@ -1,8 +1,230 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } from 'electron';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+
+const GITHUB_REPO = 'dacj4n/Mmix';
+const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
+
+type UpdateCheckResult = {
+  currentVersion: string;
+  latestVersion: string | null;
+  hasUpdate: boolean;
+  releaseUrl: string | null;
+  releaseName?: string;
+  publishedAt?: string;
+  notes?: string;
+  checkedAt: string;
+  error?: string;
+};
+
+type GithubRelease = {
+  tag_name?: string;
+  name?: string;
+  html_url?: string;
+  published_at?: string;
+  body?: string;
+};
+
+type GithubTag = {
+  name?: string;
+};
+
+function parseSemver(value: string): [number, number, number] | null {
+  const match = value
+    .trim()
+    .replace(/^v/i, '')
+    .match(/^(\d+)\.(\d+)(?:\.(\d+))?/);
+  if (!match) {
+    return null;
+  }
+  return [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)];
+}
+
+function compareSemver(left: [number, number, number], right: [number, number, number]): number {
+  for (let index = 0; index < 3; index += 1) {
+    const diff = (left[index] ?? 0) - (right[index] ?? 0);
+    if (diff !== 0) {
+      return diff;
+    }
+  }
+  return 0;
+}
+
+function githubHeaders(currentVersion: string): Record<string, string> {
+  return {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': `Mmix/${currentVersion}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+}
+
+async function checkGithubTags(
+  currentVersion: string,
+  current: [number, number, number],
+  checkedAt: string,
+): Promise<UpdateCheckResult> {
+  try {
+    const response = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/tags?per_page=20`, {
+      headers: githubHeaders(currentVersion),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!response.ok) {
+      return {
+        currentVersion,
+        latestVersion: null,
+        hasUpdate: false,
+        releaseUrl: GITHUB_RELEASES_URL,
+        checkedAt,
+        error:
+          response.status === 404
+            ? 'GitHub 上还没有发布版本'
+            : `GitHub 返回 HTTP ${response.status}`,
+      };
+    }
+    const tags = (await response.json()) as GithubTag[];
+    let latestTag: string | null = null;
+    let latest: [number, number, number] | null = null;
+    for (const tag of tags) {
+      const name = typeof tag.name === 'string' ? tag.name.trim() : '';
+      const parsed = parseSemver(name);
+      if (!name || !parsed) {
+        continue;
+      }
+      if (!latest || compareSemver(parsed, latest) > 0) {
+        latest = parsed;
+        latestTag = name;
+      }
+    }
+    if (!latestTag || !latest) {
+      return {
+        currentVersion,
+        latestVersion: null,
+        hasUpdate: false,
+        releaseUrl: GITHUB_RELEASES_URL,
+        checkedAt,
+        error: 'GitHub 上还没有发布版本',
+      };
+    }
+    return {
+      currentVersion,
+      latestVersion: latestTag,
+      hasUpdate: compareSemver(latest, current) > 0,
+      releaseUrl: `${GITHUB_RELEASES_URL}/tag/${encodeURIComponent(latestTag)}`,
+      checkedAt,
+    };
+  } catch (error) {
+    return {
+      currentVersion,
+      latestVersion: null,
+      hasUpdate: false,
+      releaseUrl: GITHUB_RELEASES_URL,
+      checkedAt,
+      error:
+        error instanceof Error && error.name === 'TimeoutError'
+          ? '检查更新超时，请稍后重试'
+          : '无法连接 GitHub，请检查网络',
+    };
+  }
+}
+
+async function checkForUpdates(): Promise<UpdateCheckResult> {
+  const currentVersion = app.getVersion();
+  const checkedAt = new Date().toISOString();
+  const current = parseSemver(currentVersion);
+  if (!current) {
+    return {
+      currentVersion,
+      latestVersion: null,
+      hasUpdate: false,
+      releaseUrl: GITHUB_RELEASES_URL,
+      checkedAt,
+      error: `无法解析当前版本号：${currentVersion}`,
+    };
+  }
+
+  try {
+    const response = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+      headers: githubHeaders(currentVersion),
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (response.status === 404) {
+      return checkGithubTags(currentVersion, current, checkedAt);
+    }
+    if (!response.ok) {
+      const detail =
+        response.status === 403
+          ? 'GitHub API 访问受限，请稍后重试'
+          : `GitHub 返回 HTTP ${response.status}`;
+      return {
+        currentVersion,
+        latestVersion: null,
+        hasUpdate: false,
+        releaseUrl: GITHUB_RELEASES_URL,
+        checkedAt,
+        error: detail,
+      };
+    }
+
+    const release = (await response.json()) as GithubRelease;
+    const tag = typeof release.tag_name === 'string' ? release.tag_name.trim() : '';
+    const latest = parseSemver(tag);
+    if (!tag || !latest) {
+      return {
+        currentVersion,
+        latestVersion: null,
+        hasUpdate: false,
+        releaseUrl: GITHUB_RELEASES_URL,
+        checkedAt,
+        error: 'GitHub 返回的版本标签无法解析',
+      };
+    }
+
+    const releaseUrl =
+      typeof release.html_url === 'string' &&
+      (release.html_url === `https://github.com/${GITHUB_REPO}` ||
+        release.html_url.startsWith(`https://github.com/${GITHUB_REPO}/`))
+        ? release.html_url
+        : GITHUB_RELEASES_URL;
+
+    return {
+      currentVersion,
+      latestVersion: tag,
+      hasUpdate: compareSemver(latest, current) > 0,
+      releaseUrl,
+      ...(release.name ? { releaseName: release.name } : {}),
+      ...(release.published_at ? { publishedAt: release.published_at } : {}),
+      ...(release.body ? { notes: release.body.slice(0, 4000) } : {}),
+      checkedAt,
+    };
+  } catch (error) {
+    return {
+      currentVersion,
+      latestVersion: null,
+      hasUpdate: false,
+      releaseUrl: GITHUB_RELEASES_URL,
+      checkedAt,
+      error:
+        error instanceof Error && error.name === 'TimeoutError'
+          ? '检查更新超时，请稍后重试'
+          : '无法连接 GitHub，请检查网络',
+    };
+  }
+}
+
+function isAllowedExternalUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      url.hostname === 'github.com' &&
+      (url.pathname === `/${GITHUB_REPO}` || url.pathname.startsWith(`/${GITHUB_REPO}/`))
+    );
+  } catch {
+    return false;
+  }
+}
 
 type CoreConfigPayload = {
   url: string | null;
@@ -207,6 +429,14 @@ function registerIpc(): void {
     platform: process.platform,
     isPackaged: app.isPackaged,
   }));
+  ipcMain.handle('mmix:check-updates', () => checkForUpdates());
+  ipcMain.handle('mmix:open-external', async (_event, url: unknown) => {
+    if (typeof url !== 'string' || url.length > 2048 || !isAllowedExternalUrl(url)) {
+      return false;
+    }
+    await shell.openExternal(url);
+    return true;
+  });
 
   ipcMain.handle('mmix:pick-local-folder', async () => {
     const result = await dialog.showOpenDialog({

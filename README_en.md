@@ -101,6 +101,12 @@ Global shortcuts:
 - Smooth position ticking while casting, freeze on pause, seek on drag
 - Local and device volume are kept separate and synced according to the switch direction
 
+### Settings and updates
+
+- Open **Settings** from the header to see the current version
+- Click **Check for updates** to read the latest GitHub Release of `dacj4n/Mmix` (falls back to the newest tag when there is no release)
+- If a newer version exists, jump straight to the GitHub download page; the check only reads public version metadata and uploads no local data
+
 ## Tech stack
 
 | Layer           | Choice                                           |
@@ -174,17 +180,17 @@ pnpm package:win
 
 Artifacts land in `apps/desktop/release/`:
 
-| File                           | Notes                                                  | Size (x64 / v0.1) |
+| File                           | Notes                                                  | Size (x64 / v0.2) |
 | ------------------------------ | ------------------------------------------------------ | ----------------- |
 | `Mmix-v<version>-setup.exe`    | NSIS installer with a wizard                           | ~101 MB           |
 | `Mmix-v<version>-portable.exe` | Single-file portable build, double click to run        | ~92 MB            |
 | `win-unpacked/`                | Unpacked directory, useful for troubleshooting startup | ~310 MB           |
 
-There is a single source of truth for the version: `version` in `apps/desktop/package.json` (must be valid semver, e.g. `0.1.0`). The packaging script derives the display tag (`0.1.0` → `v0.1`) and injects it as `MMIX_VERSION_TAG`, so:
+There is a single source of truth for the version: `version` in `apps/desktop/package.json` (must be valid semver, e.g. `0.2.0`). The packaging script derives the display tag (`0.2.0` → `v0.2`) and injects it as `MMIX_VERSION_TAG`, so:
 
-- artifact file names carry the version (`Mmix-v0.1-setup.exe`);
-- the window title is `Mmix v0.1`, and the header shows the same `v0.1` pill next to the brand;
-- the exe reports FileVersion `0.1.0` and ProductVersion `0.1.0.0`.
+- artifact file names carry the version (`Mmix-v0.2-setup.exe`);
+- the window title is `Mmix v0.2`, and the header shows the same `v0.2` pill next to the brand;
+- the exe reports FileVersion `0.2.0` and ProductVersion `0.2.0.0`.
 
 Bumping a release means editing that one field.
 
@@ -205,7 +211,7 @@ The Start menu shortcut is always created. Uninstalling removes the Start menu e
 Silent installs work too, and still create the desktop shortcut:
 
 ```powershell
-.\Mmix-0.1.0-setup.exe /S /D=D:\Apps\Mmix
+.\Mmix-0.2.0-setup.exe /S /D=D:\Apps\Mmix
 & "D:\Apps\Mmix\Uninstall Mmix.exe" /S
 ```
 
@@ -298,6 +304,12 @@ Absolute file paths stay on the server side and are never returned by the track 
 8. Use the **Speaker / Local** toggle in the player bar to switch targets live
 
 Never use `127.0.0.1` as the cast address — the speaker cannot reach your machine's loopback.
+
+### Settings and update checks
+
+1. Open **Settings** from the header to confirm the current version
+2. Click **Check for updates** to query the latest GitHub version
+3. When an update is available, click **Go to GitHub download** to open the release page
 
 ## Project layout
 
