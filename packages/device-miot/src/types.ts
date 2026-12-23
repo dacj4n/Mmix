@@ -42,10 +42,20 @@ export type MinaDeviceRaw = {
 export type MinaStatusInfo = {
   status?: number | string;
   volume?: number;
+  loop_type?: number;
+  media_type?: number;
+  list_id?: number;
+  track_list?: string[];
+  extra_track_list?: unknown[];
   play_song_detail?: {
     position?: number;
     duration?: number;
+    totalDuration?: number;
+    audio_id?: number | string;
+    musicID?: number | string;
     title?: string;
     artist?: string;
+    album?: string;
+    cover?: string;
   };
 };

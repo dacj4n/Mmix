@@ -165,9 +165,8 @@ export class MediaGateway {
     if (range) {
       headers.Range = range;
     } else {
-      const query = request.query as { seek?: unknown } | undefined;
-      const seekSeconds = Number(query?.seek);
-      if (Number.isFinite(seekSeconds) && seekSeconds > 0) {
+      const seekSeconds = readSeekSeconds(request);
+      if (seekSeconds !== null) {
         const track = this.database.db
           .select()
           .from(schema.tracks)
@@ -227,8 +226,16 @@ export class MediaGateway {
     const shouldSkipLocally = upstream.status === 200 && seekByteOffset > 0;
     if (shouldSkipLocally) {
       const total = Number(upstream.headers.get('content-length') ?? 0);
-      reply.header('accept-ranges', 'bytes');
-      if (total > seekByteOffset) {
+      if (total > 0) {
+        if (seekByteOffset >= total) {
+          reply.code(416);
+          reply.header('content-range', `bytes */${total}`);
+          reply.removeHeader('content-length');
+          await reply.send();
+          return;
+        }
+        reply.code(206);
+        reply.header('accept-ranges', 'bytes');
         reply.header('content-range', `bytes ${seekByteOffset}-${total - 1}/${total}`);
         reply.header('content-length', String(total - seekByteOffset));
       }
@@ -280,22 +287,51 @@ export class MediaGateway {
     const filePath = await this.localLibrary.assertSafePath(record);
     const info = await stat(filePath);
     const range = request.headers.range;
-    const mimeType = grant.mimeType ?? mimeTypeFromName(filePath);
+    const mimeType = grant.mimeType?.includes('/') ? grant.mimeType : mimeTypeFromName(filePath);
 
     reply.header('accept-ranges', 'bytes');
     reply.type(mimeType);
+
+    let start: number | null = null;
+    let end = info.size - 1;
 
     if (range) {
       const match = range.match(/^bytes=(\d+)-(\d*)$/);
       if (!match) {
         throw new AppError('TRACK_UNPLAYABLE', '无效的 Range 请求', 400);
       }
-      const start = Math.min(Number(match[1] ?? 0), info.size - 1);
-      const end = match[2] ? Math.min(Number(match[2]), info.size - 1) : info.size - 1;
+      start = Math.min(Number(match[1] ?? 0), info.size - 1);
+      end = match[2] ? Math.min(Number(match[2]), info.size - 1) : info.size - 1;
       if (start > end) {
         throw new AppError('TRACK_UNPLAYABLE', '无效的 Range 范围', 416);
       }
+    } else {
+      const seekSeconds = readSeekSeconds(request);
+      if (seekSeconds !== null) {
+        const track = this.database.db
+          .select()
+          .from(schema.tracks)
+          .where(eq(schema.tracks.id, payload.trackId))
+          .get();
+        const durationMs = track?.durationMs ?? 0;
+        if (durationMs > 0) {
+          const offset = Math.floor(
+            (info.size * Math.min(seekSeconds * 1000, durationMs)) / durationMs,
+          );
+          if (offset >= info.size) {
+            reply.code(416);
+            reply.header('content-range', `bytes */${info.size}`);
+            reply.removeHeader('content-length');
+            await reply.send();
+            return;
+          }
+          start = Math.max(0, offset);
+          end = info.size - 1;
+        }
+      }
+    }
 
+    if (start !== null) {
       reply.code(206);
       reply.header('content-range', `bytes ${start}-${end}/${info.size}`);
       reply.header('content-length', String(end - start + 1));
@@ -314,6 +350,12 @@ export class MediaGateway {
     }
     await reply.send(createReadStream(filePath));
   }
+}
+
+function readSeekSeconds(request: FastifyRequest): number | null {
+  const query = request.query as { seek?: unknown } | undefined;
+  const seekSeconds = Number(query?.seek);
+  return Number.isFinite(seekSeconds) && seekSeconds > 0 ? seekSeconds : null;
 }
 
 function mimeTypeFromName(path: string): string {

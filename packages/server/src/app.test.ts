@@ -169,6 +169,31 @@ describe('core service', () => {
         session: { targetType: 'local' },
         track: { id: trackId, provider: 'local' },
       });
+
+      const mediaPath = (response.json() as { mediaPath: string }).mediaPath;
+      const seekResponse = await server.app.inject({
+        method: 'GET',
+        url: `${mediaPath}?seek=0.5`,
+      });
+      expect(seekResponse.statusCode).toBe(206);
+      expect(seekResponse.headers['content-type']).toMatch(/^audio\/mpeg/);
+      expect(seekResponse.headers['content-range']).toBe('bytes 1-2/3');
+      expect(seekResponse.headers['content-length']).toBe('2');
+      expect(seekResponse.body).toBe('D3');
+
+      const rangeResponse = await server.app.inject({
+        method: 'GET',
+        url: mediaPath,
+        headers: { range: 'bytes=0-0' },
+      });
+      expect(rangeResponse.statusCode).toBe(206);
+      expect(rangeResponse.body).toBe('I');
+
+      const outOfRange = await server.app.inject({
+        method: 'GET',
+        url: `${mediaPath}?seek=5`,
+      });
+      expect(outOfRange.statusCode).toBe(416);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

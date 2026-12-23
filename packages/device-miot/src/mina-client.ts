@@ -1,5 +1,13 @@
-import { DEFAULT_MUSIC_AUDIO_ID, MI_MINA_BASE, MUSIC_CP_ID, userAgent } from './constants.js';
-import { randomRequestId } from './crypto.js';
+import {
+  APP_MEDIA,
+  DEFAULT_MUSIC_AUDIO_ID,
+  LEGACY_APP_MEDIA,
+  MI_MINA_BASE,
+  MUSIC_CP_ID,
+  PLAYER_UBUS_PATH,
+  userAgent,
+} from './constants.js';
+import { randomDialogId, randomRequestId } from './crypto.js';
 import { fetchText } from './http.js';
 import type { MiotCredentials, MinaDeviceRaw, MinaStatusInfo } from './types.js';
 
@@ -15,6 +23,8 @@ type UbusResponse = {
     info?: string | MinaStatusInfo;
   };
 };
+
+type MediaMessageBuilder = (media: string) => Record<string, unknown>;
 
 export class MinaClient {
   lastUbusResponse: unknown = null;
@@ -93,14 +103,34 @@ export class MinaClient {
 
     const data = (await response.json()) as UbusResponse;
     if (data.code !== 0 || (data.data?.code !== undefined && data.data.code !== 0)) {
+      this.lastUbusResponse = { method, path, message, ok: false, response: data };
       throw new Error(`MINA_UBUS_FAILED_${data.data?.code ?? data.code ?? 'unknown'}`);
     }
-    this.lastUbusResponse = { method, path, message, response: data };
+    this.lastUbusResponse = { method, path, message, ok: true, response: data };
     return data.data as T;
   }
 
+  /**
+   * 官方 App 统一使用 `media: "app_android"`；部分旧固件只识别 `app_ios`。
+   * 仅在设备返回 UBUS 业务错误时回退一次，网络/鉴权错误不重试。
+   */
+  private async ubusWithMediaFallback<T = Record<string, unknown>>(
+    deviceId: string,
+    method: string,
+    buildMessage: MediaMessageBuilder,
+  ): Promise<T> {
+    try {
+      return await this.ubus<T>(deviceId, method, PLAYER_UBUS_PATH, buildMessage(APP_MEDIA));
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.startsWith('MINA_UBUS_FAILED')) {
+        throw error;
+      }
+      return this.ubus<T>(deviceId, method, PLAYER_UBUS_PATH, buildMessage(LEGACY_APP_MEDIA));
+    }
+  }
+
   async getStatus(deviceId: string): Promise<MinaStatusInfo> {
-    const data = await this.ubus(deviceId, 'player_get_play_status', 'mediaplayer', {});
+    const data = await this.ubus(deviceId, 'player_get_play_status', PLAYER_UBUS_PATH, {});
     const info = data.info;
     if (!info) {
       return {};
@@ -121,7 +151,7 @@ export class MinaClient {
     await this.operation(deviceId, 'stop');
 
     try {
-      await this.ubus(deviceId, 'player_stop', 'mediaplayer', { media: 'app_ios' });
+      await this.ubusWithMediaFallback(deviceId, 'player_stop', (media) => ({ media }));
     } catch {
       /* 部分型号不支持 player_stop，pause + operation(stop) 已足够 */
     }
@@ -129,11 +159,11 @@ export class MinaClient {
 
   async playUrl(deviceId: string, url: string): Promise<void> {
     await this.stop(deviceId);
-    await this.ubus(deviceId, 'player_play_url', 'mediaplayer', {
+    await this.ubusWithMediaFallback(deviceId, 'player_play_url', (media) => ({
       url,
       type: 2,
-      media: 'app_ios',
-    });
+      media,
+    }));
   }
 
   async playMusicUrl(
@@ -141,12 +171,15 @@ export class MinaClient {
     url: string,
     title?: string,
     artist?: string,
+    durationMs?: number,
   ): Promise<void> {
     await this.stop(deviceId);
     const audioId = DEFAULT_MUSIC_AUDIO_ID;
     const music = {
       payload: {
-        audio_type: '',
+        audio_type: 'MUSIC',
+        needs_loadmore: false,
+        play_behavior: 'REPLACE_ALL',
         audio_items: [
           {
             item_id: {
@@ -158,7 +191,14 @@ export class MinaClient {
                 name: 'xiaowei',
               },
             },
-            stream: { url },
+            stream: {
+              url,
+              authentication: false,
+              redirect: false,
+              duration_in_ms: Math.max(0, Math.round(durationMs ?? 0)),
+              offset_in_ms: 0,
+            },
+            offset: 0,
             ...(title ? { title } : {}),
             ...(artist ? { artist } : {}),
           },
@@ -167,30 +207,50 @@ export class MinaClient {
           listId: '-1',
           loadmore_offset: 0,
           origin: 'xiaowei',
-          type: 'MUSIC',
+          type: 'SONGBOOK',
         },
       },
-      play_behavior: 'REPLACE_ALL',
     };
 
-    await this.ubus(deviceId, 'player_play_music', 'mediaplayer', {
+    await this.ubusWithMediaFallback(deviceId, 'player_play_music', (media) => ({
+      media,
       startaudioid: audioId,
+      startOffset: 0,
+      loadMoreOffset: 1,
+      dialog_id: randomDialogId(),
       music: JSON.stringify(music),
-    });
+    }));
   }
 
-  async operation(deviceId: string, action: 'play' | 'pause' | 'stop'): Promise<void> {
-    await this.ubus(deviceId, 'player_play_operation', 'mediaplayer', {
+  async operation(
+    deviceId: string,
+    action: 'play' | 'pause' | 'stop' | 'next' | 'prev',
+  ): Promise<void> {
+    await this.ubusWithMediaFallback(deviceId, 'player_play_operation', (media) => ({
       action,
-      media: 'app_ios',
-    });
+      media,
+    }));
+  }
+
+  async seek(deviceId: string, positionMs: number): Promise<void> {
+    await this.ubusWithMediaFallback(deviceId, 'player_set_positon', (media) => ({
+      position: Math.max(0, Math.round(positionMs)),
+      media,
+    }));
   }
 
   async setVolume(deviceId: string, volume: number): Promise<void> {
     const value = Math.min(100, Math.max(0, Math.round(volume)));
-    await this.ubus(deviceId, 'player_set_volume', 'mediaplayer', {
+    await this.ubusWithMediaFallback(deviceId, 'player_set_volume', (media) => ({
       volume: value,
-      media: 'app_ios',
-    });
+      media,
+    }));
+  }
+
+  async setLoop(deviceId: string, deviceValue: number): Promise<void> {
+    await this.ubusWithMediaFallback(deviceId, 'player_set_loop', (media) => ({
+      type: deviceValue,
+      media,
+    }));
   }
 }

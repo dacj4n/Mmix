@@ -31,6 +31,11 @@ function formatTime(valueMs: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
+function onSeekInput(event: Event): void {
+  const target = event.target as HTMLInputElement;
+  player.beginSeekDraft(Number(target.value));
+}
+
 function onSeek(event: Event): void {
   const target = event.target as HTMLInputElement;
   void player.seek(Number(target.value));
@@ -155,6 +160,7 @@ onUnmounted(() => {
             :max="Math.max(player.durationMs, 1)"
             :value="player.positionMs"
             aria-label="播放进度"
+            @input="onSeekInput"
             @change="onSeek"
           />
         </div>

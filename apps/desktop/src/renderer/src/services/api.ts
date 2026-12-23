@@ -92,6 +92,8 @@ export type PlaybackSession = {
   queueId?: string;
   queueIndex?: number;
   trackId: string;
+  errorCode?: string;
+  errorMessage?: string;
 };
 
 export type QueueView = {
@@ -329,6 +331,12 @@ export function getPlayerStatus(): Promise<PlaybackStatus> {
   return request<PlaybackStatus>('/api/v1/player/status');
 }
 
+export function getPlayerDeviceStatus(
+  sessionId: string,
+): Promise<{ session: PlaybackSession | null; device: DeviceStatusView | null }> {
+  return request(`/api/v1/player/device-status?sessionId=${encodeURIComponent(sessionId)}`);
+}
+
 export function pausePlayer(
   sessionId: string,
   revision: number,
@@ -470,6 +478,8 @@ export type DeviceStatusView = {
   positionMs?: number;
   durationMs?: number;
   volume?: number;
+  audioId?: string;
+  mode?: PlayMode;
   errorMessage?: string;
 };
 

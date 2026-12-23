@@ -7,6 +7,7 @@ export type DeviceStatus = {
   positionMs?: number;
   durationMs?: number;
   volume?: number;
+  audioId?: string;
   mode?: PlayMode;
   speed?: number;
   errorMessage?: string;

@@ -164,12 +164,17 @@ export function playerRoutes(
         { sessionId?: unknown; revision?: unknown; positionMs?: unknown } | undefined;
 
       return {
-        session: playback.seek(
+        session: await playback.seek(
           readString(body?.sessionId, 'sessionId'),
           readRevision(body?.revision),
           readInt(body?.positionMs, 0, 0, 86_400_000),
         ),
       };
+    });
+
+    app.get('/player/device-status', async (request) => {
+      const query = request.query as Record<string, unknown>;
+      return playback.syncDeviceStatus(readString(query.sessionId, 'sessionId'));
     });
 
     app.post('/player/volume', async (request) => {

@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { and, eq } from 'drizzle-orm';
-import { AppError, type Device, type PlayRequest } from '@mmix/core';
+import { AppError, type Device, type PlayMode, type PlayRequest } from '@mmix/core';
 import { schema, type DatabaseHandle } from '@mmix/database';
 import { createMediaToken } from '@mmix/media-gateway';
 import {
@@ -28,7 +28,7 @@ export type NetworkInterface = {
 };
 
 export class DeviceService {
-  private readonly adapters = new Map<string, MiotDeviceAdapter>();
+  private readonly adapters = new Map<string, { adapter: MiotDeviceAdapter; token: string }>();
 
   constructor(
     private readonly database: DatabaseHandle,
@@ -137,10 +137,14 @@ export class DeviceService {
     if (!credentials) {
       throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
     }
-    await this.createAdapter(credentials).play(row.providerDeviceId, {
-      ...request,
-      deviceId: row.providerDeviceId,
-    });
+    try {
+      await this.createAdapter(credentials).play(row.providerDeviceId, {
+        ...request,
+        deviceId: row.providerDeviceId,
+      });
+    } catch (error) {
+      throw this.toDeviceError(error, 'CAST_FAILED');
+    }
   }
 
   async command(
@@ -156,25 +160,29 @@ export class DeviceService {
     const adapter = this.createAdapter(credentials);
     const providerDeviceId = row.providerDeviceId;
 
-    switch (command) {
-      case 'pause':
-        await adapter.pause(providerDeviceId);
-        return;
-      case 'resume':
-        await adapter.resume(providerDeviceId);
-        return;
-      case 'stop':
-        await adapter.stop(providerDeviceId);
-        return;
-      case 'seek':
-        await adapter.seek(providerDeviceId, value ?? 0);
-        return;
-      case 'volume':
-        await adapter.setVolume(providerDeviceId, value ?? MI_DEFAULT_VOLUME);
-        return;
-      case 'speed':
-        await adapter.setSpeed(providerDeviceId, value ?? 1);
-        return;
+    try {
+      switch (command) {
+        case 'pause':
+          await adapter.pause(providerDeviceId);
+          return;
+        case 'resume':
+          await adapter.resume(providerDeviceId);
+          return;
+        case 'stop':
+          await adapter.stop(providerDeviceId);
+          return;
+        case 'seek':
+          await adapter.seek(providerDeviceId, value ?? 0);
+          return;
+        case 'volume':
+          await adapter.setVolume(providerDeviceId, value ?? MI_DEFAULT_VOLUME);
+          return;
+        case 'speed':
+          await adapter.setSpeed(providerDeviceId, value ?? 1);
+          return;
+      }
+    } catch (error) {
+      throw this.toDeviceError(error, command === 'seek' ? 'SEEK_FAILED' : 'CAST_FAILED');
     }
   }
 
@@ -232,6 +240,33 @@ export class DeviceService {
       throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
     }
     await this.createAdapter(credentials).pause(row.providerDeviceId);
+  }
+
+  async setMode(deviceId: string, mode: PlayMode): Promise<void> {
+    const row = this.getDeviceRow(deviceId);
+    const credentials = this.xiaomi.getCredentials();
+    if (!credentials) {
+      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
+    }
+    try {
+      await this.createAdapter(credentials).setMode(row.providerDeviceId, mode);
+    } catch (error) {
+      throw this.toDeviceError(error, 'CAST_FAILED');
+    }
+  }
+
+  private toDeviceError(error: unknown, code: 'CAST_FAILED' | 'SEEK_FAILED'): AppError {
+    if (error instanceof AppError) {
+      return error;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    if (message === 'MI_ACCOUNT_EXPIRED') {
+      return new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
+    }
+    const detail = message.startsWith('CAST_FAILED')
+      ? message.slice('CAST_FAILED'.length).replace(/^:\s*/, '')
+      : message;
+    return new AppError(code, detail ? `音箱控制失败：${detail}` : '音箱控制失败', 502);
   }
 
   list(): Device[] {
@@ -319,16 +354,23 @@ export class DeviceService {
         .select()
         .from(schema.devices)
         .all()
-        .map((row) => [row.id, row.model ?? '']),
+        .map((row) => [row.providerDeviceId, row.model ?? '']),
     );
+    const token = credentials.services.micoapi?.serviceToken ?? '';
+    const cached = this.adapters.get(credentials.userId);
+    if (cached && cached.token === token) {
+      cached.adapter.setDeviceModels(models);
+      return cached.adapter;
+    }
+
     const adapter = new MiotDeviceAdapter(credentials, undefined, models);
-    this.adapters.set(credentials.userId, adapter);
+    this.adapters.set(credentials.userId, { adapter, token });
     return adapter;
   }
 
   lastResponse(): unknown {
-    const adapter = Array.from(this.adapters.values()).at(-1);
-    return adapter?.getLastUbusResponse() ?? null;
+    const entry = Array.from(this.adapters.values()).at(-1);
+    return entry?.adapter.getLastUbusResponse() ?? null;
   }
 
   private getDeviceRow(deviceId: string): typeof schema.devices.$inferSelect {

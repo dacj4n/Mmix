@@ -2,8 +2,8 @@ import { defineStore } from 'pinia';
 import { useDeviceStore } from './device';
 import {
   endedTrack,
-  getDeviceStatus,
   getLyrics,
+  getPlayerDeviceStatus,
   getQueue,
   mediaUrl,
   nextTrack,
@@ -37,10 +37,8 @@ let lyricsGeneration = 0;
 let deviceSyncTimer: number | undefined;
 let deviceTickerTimer: number | undefined;
 let deviceClock: { positionMs: number; at: number; speed: number } | null = null;
-let devicePositionSyncLockUntil = 0;
 let deviceVolumeSyncLockUntil = 0;
 let deviceStateSyncLockUntil = 0;
-let deviceSeekTarget: { positionMs: number; expiresAt: number } | null = null;
 
 type PlayerState = {
   target: PlaybackTarget;
@@ -167,7 +165,7 @@ export const usePlayerStore = defineStore('player', {
       this.positionMs = positionMs;
     },
 
-    startDeviceSync(sessionId: string, deviceId: string): void {
+    startDeviceSync(sessionId: string): void {
       this.stopDeviceSync();
       this.anchorDeviceClock(this.positionMs);
       deviceTickerTimer = window.setInterval(() => {
@@ -183,52 +181,37 @@ export const usePlayerStore = defineStore('player', {
           this.stopDeviceSync();
           return;
         }
-        void getDeviceStatus(deviceId)
-          .then((status) => {
+        void getPlayerDeviceStatus(sessionId)
+          .then(({ session, device: status }) => {
             if (this.session?.id !== sessionId) {
               return;
             }
-            const wasPlaying = this.playing;
-            if (!this.isSeeking && status.positionMs !== undefined) {
-              if (status.state === 'paused' && !deviceSeekTarget) {
-                if (wasPlaying) {
-                  this.anchorDeviceClock(status.positionMs);
-                }
-              } else {
-                const predicted = deviceClock
-                  ? deviceClock.positionMs + (Date.now() - deviceClock.at) * deviceClock.speed
-                  : this.positionMs;
-                const drifted = Math.abs(status.positionMs - predicted) > 5000;
-                let acceptPosition = drifted || Date.now() >= devicePositionSyncLockUntil;
-
-                if (deviceSeekTarget) {
-                  const reachedTarget =
-                    Math.abs(status.positionMs - deviceSeekTarget.positionMs) < 5000;
-                  if (reachedTarget || Date.now() > deviceSeekTarget.expiresAt) {
-                    deviceSeekTarget = null;
-                    devicePositionSyncLockUntil = 0;
-                    acceptPosition = true;
-                  } else {
-                    acceptPosition = false;
-                  }
-                }
-                if (acceptPosition) {
-                  this.anchorDeviceClock(status.positionMs);
-                }
-              }
+            if (this.isSeeking || !session) {
+              return;
             }
-            if (status.durationMs !== undefined && status.durationMs > 0) {
+            this.session = session;
+            if (status?.durationMs !== undefined && status.durationMs > 0) {
               this.durationMs = status.durationMs;
             }
-            if (status.volume !== undefined && Date.now() >= deviceVolumeSyncLockUntil) {
+            if (status?.volume !== undefined && Date.now() >= deviceVolumeSyncLockUntil) {
               this.volume = status.volume;
             }
-            if (Date.now() >= deviceStateSyncLockUntil) {
+            if (Date.now() >= deviceStateSyncLockUntil && status) {
               this.playing = status.state === 'playing';
+            }
+            if (this.playing) {
+              this.anchorDeviceClock(session.positionMs ?? this.positionMs);
+            } else {
+              this.positionMs = session.positionMs ?? this.positionMs;
+              deviceClock = {
+                positionMs: this.positionMs,
+                at: Date.now(),
+                speed: this.speed || 1,
+              };
             }
           })
           .catch(() => undefined);
-      }, 2000);
+      }, 5000);
     },
 
     async switchTarget(target: PlaybackTarget): Promise<void> {
@@ -297,7 +280,9 @@ export const usePlayerStore = defineStore('player', {
           return;
         }
 
-        this.positionMs = audio.currentTime * 1000;
+        if (!this.isSeeking) {
+          this.positionMs = audio.currentTime * 1000;
+        }
         if (this.durationMs === 0 && Number.isFinite(audio.duration)) {
           this.durationMs = audio.duration * 1000;
         }
@@ -366,7 +351,7 @@ export const usePlayerStore = defineStore('player', {
         this.playing = true;
         this.positionMs = response.session.positionMs ?? this.positionMs ?? 0;
         if (response.session.deviceId) {
-          this.startDeviceSync(response.session.id, response.session.deviceId);
+          this.startDeviceSync(response.session.id);
         }
         if (response.track.provider !== 'local') {
           void this.loadLyrics(response.track.id);
@@ -636,8 +621,6 @@ export const usePlayerStore = defineStore('player', {
         audio.currentTime = position / 1000;
       }
       this.positionMs = position;
-      devicePositionSyncLockUntil = Date.now() + 6000;
-      deviceSeekTarget = { positionMs: position, expiresAt: Date.now() + 20_000 };
 
       try {
         const response = await seekPlayer(this.session.id, this.session.revision, position);

@@ -3,12 +3,28 @@ import { asc, desc, eq, ne } from 'drizzle-orm';
 import { AppError, type PlayMode, type PlaybackTarget, type Track } from '@mmix/core';
 import { schema, type DatabaseHandle } from '@mmix/database';
 import { MI_DEFAULT_VOLUME } from '@mmix/device-miot';
+import type { DeviceStatus } from '@mmix/device-sdk';
 import type { LocalLibraryService } from '@mmix/local-library';
 import type { NeteaseProvider } from '@mmix/provider-netease';
 import type { AuthService } from './auth-service.js';
 import type { DeviceService } from './device-service.js';
 import type { LibraryService } from './library-service.js';
 import type { MediaGateway } from './media-gateway.js';
+import {
+  IDLE_PLAY_RECONCILE_WINDOW_MS,
+  MAX_FAILURES_BEFORE_IDLE,
+  PENDING_RECONCILE_WINDOW_MS,
+  QUICK_POLL_COUNT,
+  QUICK_POLL_INTERVAL_MS,
+  clearPendingPlayStatus,
+  clearPendingSeek,
+  createReconcileState,
+  markPendingPlayStatus,
+  markPendingSeek,
+  mergeDeviceProgress,
+  type PlayStatus,
+  type ReconcileState,
+} from './playback-reconcile.js';
 
 type QueueRow = typeof schema.playbackQueues.$inferSelect;
 type QueueItemRow = typeof schema.playbackQueueItems.$inferSelect;
@@ -43,6 +59,8 @@ export type SessionView = {
   queueId?: string;
   queueIndex?: number;
   trackId: string;
+  errorCode?: string;
+  errorMessage?: string;
 };
 
 export type PlaybackResponse = {
@@ -69,6 +87,8 @@ export type PlayTracksInput = {
 };
 
 export class PlaybackService {
+  private readonly reconcile = new Map<string, ReconcileState>();
+
   constructor(
     private readonly database: DatabaseHandle,
     private readonly provider: NeteaseProvider,
@@ -167,12 +187,14 @@ export class PlaybackService {
 
   pause(sessionId: string, revision: number): SessionView {
     const session = this.getSessionRow(sessionId);
+    this.markPendingStatus(sessionId, 'paused', PENDING_RECONCILE_WINDOW_MS, null);
     this.dispatchDevice(session, 'pause');
     return this.updateSessionState(sessionId, revision, 'paused');
   }
 
   resume(sessionId: string, revision: number): SessionView {
     const session = this.getSessionRow(sessionId);
+    this.markPendingStatus(sessionId, 'playing', IDLE_PLAY_RECONCILE_WINDOW_MS, null);
     this.dispatchDevice(session, 'resume');
     return this.updateSessionState(sessionId, revision, 'playing');
   }
@@ -181,6 +203,7 @@ export class PlaybackService {
     const session = this.getSessionRow(sessionId);
     this.assertRevision(session, revision);
     this.dispatchDevice(session, 'stop');
+    this.reconcile.delete(sessionId);
 
     this.database.db
       .update(schema.playbackSessions)
@@ -199,36 +222,53 @@ export class PlaybackService {
     });
   }
 
-  seek(sessionId: string, revision: number, positionMs: number): SessionView {
+  async seek(sessionId: string, revision: number, positionMs: number): Promise<SessionView> {
     const session = this.getSessionRow(sessionId);
     this.assertRevision(session, revision);
     const position = Math.max(0, Math.round(positionMs));
-    if (session.targetType === 'device' && session.deviceId) {
-      void this.castDeviceAt(session, position).catch((error: unknown) => {
-        this.database.db
-          .update(schema.playbackSessions)
-          .set({
-            state: 'error',
-            errorCode: 'SEEK_FAILED',
-            errorMessage: error instanceof Error ? error.message : '进度调整失败',
-            updatedAt: new Date().toISOString(),
-          })
-          .where(eq(schema.playbackSessions.id, session.id))
-          .run();
-      });
+    const isDevice = session.targetType === 'device' && Boolean(session.deviceId);
+
+    if (isDevice) {
+      markPendingSeek(this.getReconcileState(sessionId), position, Date.now());
     }
 
+    const now = new Date().toISOString();
     this.database.db
       .update(schema.playbackSessions)
       .set({
         positionMs: position,
         revision: revision + 1,
-        updatedAt: new Date().toISOString(),
+        errorCode: null,
+        errorMessage: null,
+        updatedAt: now,
       })
       .where(eq(schema.playbackSessions.id, sessionId))
       .run();
 
-    return this.mapSession({ ...session, positionMs: position, revision: revision + 1 });
+    const optimistic = {
+      ...session,
+      positionMs: position,
+      revision: revision + 1,
+      errorCode: null,
+      errorMessage: null,
+      updatedAt: now,
+    };
+
+    if (isDevice && session.deviceId) {
+      try {
+        await this.devices.command(session.deviceId, 'seek', position);
+        this.scheduleQuickPoll(sessionId, session.deviceId);
+      } catch {
+        try {
+          await this.castDeviceAt(session, position);
+          this.scheduleQuickPoll(sessionId, session.deviceId);
+        } catch (fallbackError) {
+          await this.recoverFromSeekFailure(session, fallbackError);
+        }
+      }
+    }
+
+    return this.mapSession(optimistic);
   }
 
   setVolume(sessionId: string, revision: number, volume: number): SessionView {
@@ -289,6 +329,10 @@ export class PlaybackService {
       .where(eq(schema.playbackSessions.id, sessionId))
       .run();
 
+    if (session.targetType === 'device' && session.deviceId) {
+      void this.devices.setMode(session.deviceId, mode).catch(() => undefined);
+    }
+
     return this.mapSession({ ...session, mode, revision: revision + 1 });
   }
 
@@ -317,6 +361,7 @@ export class PlaybackService {
   ): Promise<PlaybackResponse> {
     const session = this.getSessionRow(sessionId);
     this.assertRevision(session, revision);
+    this.reconcile.delete(sessionId);
     if (!session.queueId) {
       throw new AppError('QUEUE_EMPTY', '播放队列不存在', 409);
     }
@@ -403,6 +448,7 @@ export class PlaybackService {
       return null;
     }
 
+    this.reconcile.delete(sessionId);
     const queue = this.getQueueRow(session.queueId);
     const items = this.getQueueItems(queue.id);
     const nextIndex = computeNextIndex(
@@ -671,7 +717,6 @@ export class PlaybackService {
         sessionId,
         trackId: track.id,
         localFileId: record.id,
-        mimeType: record.format,
       });
     }
 
@@ -702,6 +747,200 @@ export class PlaybackService {
       mode: session.mode as PlayMode,
       speed: session.speed ?? 1,
     });
+  }
+
+  async syncDeviceStatus(
+    sessionId: string,
+  ): Promise<{ session: SessionView | null; device: DeviceStatus | null }> {
+    const session = this.getSessionRow(sessionId);
+    if (session.targetType !== 'device' || !session.deviceId) {
+      return { session: this.mapSession(session), device: null };
+    }
+
+    const device = await this.devices.status(session.deviceId);
+    if (device.state === 'error' || !device.online) {
+      this.recordDeviceFailure(sessionId);
+      return { session: this.mapSession(this.getSessionRow(sessionId)), device };
+    }
+
+    const updated = this.applyDeviceStatus(session, device);
+    return { session: this.mapSession(updated), device };
+  }
+
+  private getReconcileState(sessionId: string): ReconcileState {
+    let state = this.reconcile.get(sessionId);
+    if (!state) {
+      state = createReconcileState();
+      this.reconcile.set(sessionId, state);
+    }
+    return state;
+  }
+
+  private markPendingStatus(
+    sessionId: string,
+    status: 'playing' | 'paused',
+    windowMs: number,
+    switchFromAudioId: string | null,
+  ): void {
+    markPendingPlayStatus(
+      this.getReconcileState(sessionId),
+      status,
+      windowMs,
+      switchFromAudioId,
+      Date.now(),
+    );
+  }
+
+  private scheduleQuickPoll(sessionId: string, deviceId: string): void {
+    void this.runQuickPoll(sessionId, deviceId).catch(() => undefined);
+  }
+
+  private async runQuickPoll(sessionId: string, deviceId: string): Promise<void> {
+    for (let attempt = 0; attempt < QUICK_POLL_COUNT; attempt += 1) {
+      await delay(QUICK_POLL_INTERVAL_MS);
+      try {
+        if (await this.refreshDeviceStatus(sessionId, deviceId)) {
+          return;
+        }
+      } catch {
+        return;
+      }
+    }
+  }
+
+  private async refreshDeviceStatus(sessionId: string, deviceId: string): Promise<boolean> {
+    const session = this.getSessionRow(sessionId);
+    if (session.targetType !== 'device' || session.deviceId !== deviceId) {
+      return true;
+    }
+    if (session.state === 'stopped') {
+      return true;
+    }
+
+    let device: DeviceStatus;
+    try {
+      device = await this.devices.status(deviceId);
+    } catch {
+      return this.recordDeviceFailure(sessionId);
+    }
+
+    if (device.state === 'error' || !device.online) {
+      return this.recordDeviceFailure(sessionId);
+    }
+
+    this.applyDeviceStatus(session, device);
+    return true;
+  }
+
+  private recordDeviceFailure(sessionId: string): boolean {
+    const state = this.getReconcileState(sessionId);
+    state.consecutiveFailures += 1;
+    if (state.consecutiveFailures < MAX_FAILURES_BEFORE_IDLE) {
+      return false;
+    }
+
+    clearPendingSeek(state);
+    clearPendingPlayStatus(state);
+    this.database.db
+      .update(schema.playbackSessions)
+      .set({ state: 'stopped', errorCode: 'DEVICE_OFFLINE', updatedAt: new Date().toISOString() })
+      .where(eq(schema.playbackSessions.id, sessionId))
+      .run();
+    return true;
+  }
+
+  private applyDeviceStatus(session: SessionRow, device: DeviceStatus): SessionRow {
+    const state = this.getReconcileState(session.id);
+    state.consecutiveFailures = 0;
+
+    const merged = mergeDeviceProgress(
+      state,
+      {
+        localPosition: session.positionMs,
+        localDuration: session.durationMs ?? 0,
+        serverPosition: device.positionMs ?? null,
+        serverDuration: device.durationMs ?? null,
+        serverStatus: toPlayStatus(device.state),
+        serverAudioId: device.audioId ?? null,
+      },
+      Date.now(),
+    );
+
+    const nextState = merged.status === 'idle' ? session.state : merged.status;
+    const durationMs =
+      device.durationMs !== undefined && device.durationMs > 0
+        ? device.durationMs
+        : session.durationMs;
+    const updatedAt = new Date().toISOString();
+
+    this.database.db
+      .update(schema.playbackSessions)
+      .set({
+        positionMs: merged.positionMs,
+        durationMs,
+        state: nextState,
+        updatedAt,
+      })
+      .where(eq(schema.playbackSessions.id, session.id))
+      .run();
+
+    return {
+      ...session,
+      positionMs: merged.positionMs,
+      durationMs,
+      state: nextState,
+      updatedAt,
+    };
+  }
+
+  private async recoverFromSeekFailure(session: SessionRow, error: unknown): Promise<never> {
+    const state = this.getReconcileState(session.id);
+    const message = error instanceof Error ? error.message : '进度调整失败';
+    clearPendingSeek(state);
+
+    let realPosition = session.positionMs;
+    let nextState = session.state;
+    if (session.deviceId) {
+      try {
+        const device = await this.devices.status(session.deviceId);
+        if (device.state !== 'error' && device.online) {
+          state.consecutiveFailures = 0;
+          const merged = mergeDeviceProgress(
+            state,
+            {
+              localPosition: session.positionMs,
+              localDuration: session.durationMs ?? 0,
+              serverPosition: device.positionMs ?? null,
+              serverDuration: device.durationMs ?? null,
+              serverStatus: toPlayStatus(device.state),
+              serverAudioId: device.audioId ?? null,
+            },
+            Date.now(),
+          );
+          realPosition = merged.positionMs;
+          if (merged.status !== 'idle') {
+            nextState = merged.status;
+          }
+        }
+      } catch {
+        /* 回读失败时回退到 seek 前的本地位置 */
+      }
+    }
+
+    this.database.db
+      .update(schema.playbackSessions)
+      .set({
+        positionMs: realPosition,
+        state: nextState,
+        revision: session.revision,
+        errorCode: 'SEEK_FAILED',
+        errorMessage: message,
+        updatedAt: new Date().toISOString(),
+      })
+      .where(eq(schema.playbackSessions.id, session.id))
+      .run();
+
+    throw new AppError('SEEK_FAILED', `进度调整失败：${message}`, 502);
   }
 
   private dispatchDevice(
@@ -736,8 +975,27 @@ export class PlaybackService {
       ...(row.queueId ? { queueId: row.queueId } : {}),
       ...(row.queueIndex === null ? {} : { queueIndex: row.queueIndex }),
       trackId: row.trackId,
+      ...(row.errorCode ? { errorCode: row.errorCode } : {}),
+      ...(row.errorMessage ? { errorMessage: row.errorMessage } : {}),
     };
   }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+}
+
+function toPlayStatus(state: DeviceStatus['state']): PlayStatus {
+  if (state === 'playing') {
+    return 'playing';
+  }
+  if (state === 'paused') {
+    return 'paused';
+  }
+  return 'idle';
 }
 
 export function computeNextIndex(

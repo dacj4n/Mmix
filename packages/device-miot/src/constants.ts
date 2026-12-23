@@ -13,6 +13,18 @@ export const MI_QR_TIMEOUT_MS = 25_000;
 export const MI_REQUEST_TIMEOUT_MS = 15_000;
 export const MI_DEFAULT_VOLUME = 30;
 
+export const APP_MEDIA = 'app_android';
+export const LEGACY_APP_MEDIA = 'app_ios';
+export const PLAYER_UBUS_PATH = 'mediaplayer';
+export const APP_REQUEST_ID_PREFIX = 'app_android_';
+
+export const LOOP_MODE_DEVICE_VALUES = {
+  single: 0,
+  loop: 1,
+  order: 2,
+  random: 3,
+} as const;
+
 export const MUSIC_API_MODELS = [
   'X08C',
   'X08E',
