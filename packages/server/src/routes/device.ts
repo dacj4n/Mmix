@@ -13,7 +13,14 @@ export function xiaomiRoutes(auth: XiaomiAuthService): FastifyPluginAsync {
       return auth.pollQr(sessionId);
     });
 
-    app.get('/auth/xiaomi/status', async () => auth.status());
+    app.get('/auth/xiaomi/status', async (request) => {
+      const query = request.query as { validate?: unknown } | undefined;
+      const validate = query?.validate === '1' || query?.validate === 'true';
+      if (validate) {
+        await auth.ensureFreshCredentials();
+      }
+      return auth.status();
+    });
 
     app.post('/auth/xiaomi/logout', async () => {
       auth.logout();

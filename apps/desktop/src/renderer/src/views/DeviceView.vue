@@ -189,9 +189,7 @@ onUnmounted(stopPolling);
         <template v-if="device.xiaomi.loggedIn">
           <div class="account-info">
             <strong>{{ device.xiaomi.userId }}</strong>
-            <span v-if="device.xiaomi.expiresAt">
-              Token 有效期至 {{ new Date(device.xiaomi.expiresAt).toLocaleString() }}
-            </span>
+            <span>登录凭据已加密保存，过期后自动续期</span>
           </div>
           <button class="secondary-button" type="button" @click="device.logout()">
             退出小米账号

@@ -29,6 +29,11 @@ import {
 
 const DEVICE_VOLUME_KEY = 'mmix.deviceVolume';
 
+function isXiaomiAuthError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes('小米账号') || message.includes('MI_ACCOUNT_EXPIRED');
+}
+
 function readStoredDeviceVolume(): number {
   try {
     const value = Number(localStorage.getItem(DEVICE_VOLUME_KEY));
@@ -86,13 +91,16 @@ export const useDeviceStore = defineStore('device', {
       this.error = null;
       try {
         const [xiaomi, deviceData, media, network] = await Promise.all([
-          getXiaomiStatus(),
+          getXiaomiStatus(true),
           listDevices(),
           getMediaConfig(),
           getNetworkInterfaces(),
         ]);
         this.xiaomi = xiaomi;
-        this.devices = deviceData.devices;
+        this.devices = xiaomi.loggedIn ? deviceData.devices : [];
+        if (!xiaomi.loggedIn) {
+          this.selectedDeviceId = null;
+        }
         this.media = media;
         this.networkInterfaces = network.interfaces;
         this.mediaHost = media.host;
@@ -100,9 +108,38 @@ export const useDeviceStore = defineStore('device', {
           this.selectedDeviceId = this.devices[0]?.id ?? null;
         }
       } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error);
+        this.fail(error);
       } finally {
         this.loading = false;
+      }
+    },
+
+    async syncXiaomiStatus(validate = false): Promise<void> {
+      try {
+        const status = await getXiaomiStatus(validate);
+        const wasLoggedIn = this.xiaomi.loggedIn;
+        this.xiaomi = status;
+        if (wasLoggedIn && !status.loggedIn) {
+          this.devices = [];
+          this.selectedDeviceId = null;
+          this.deviceInfo = null;
+          this.testingDeviceId = null;
+          this.testUrl = null;
+          this.qr = null;
+          this.qrStatus = null;
+          this.qrMessage = null;
+          this.lastResponse = null;
+          this.error = '小米账号登录已失效，请重新扫码登录';
+        }
+      } catch {
+        /* 网络波动时保持当前登录态，等待下次轮询 */
+      }
+    },
+
+    fail(error: unknown): void {
+      this.error = error instanceof Error ? error.message : String(error);
+      if (isXiaomiAuthError(error)) {
+        void this.syncXiaomiStatus();
       }
     },
 
@@ -148,6 +185,13 @@ export const useDeviceStore = defineStore('device', {
         this.xiaomi = { loggedIn: false };
         this.devices = [];
         this.selectedDeviceId = null;
+        this.deviceInfo = null;
+        this.testingDeviceId = null;
+        this.testUrl = null;
+        this.qr = null;
+        this.qrStatus = null;
+        this.qrMessage = null;
+        this.lastResponse = null;
       } finally {
         this.loading = false;
       }
@@ -159,9 +203,9 @@ export const useDeviceStore = defineStore('device', {
       try {
         const data = await refreshDevices();
         this.devices = data.devices;
-        this.xiaomi = await getXiaomiStatus();
+        this.xiaomi = await getXiaomiStatus(true);
       } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error);
+        this.fail(error);
       } finally {
         this.loading = false;
       }
@@ -208,7 +252,7 @@ export const useDeviceStore = defineStore('device', {
           }
         }, 12_000);
       } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error);
+        this.fail(error);
       } finally {
         this.loading = false;
       }
@@ -236,7 +280,7 @@ export const useDeviceStore = defineStore('device', {
         const refreshed = await listDevices();
         this.devices = refreshed.devices;
       } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error);
+        this.fail(error);
       } finally {
         this.loading = false;
       }
@@ -256,7 +300,7 @@ export const useDeviceStore = defineStore('device', {
       try {
         await setDeviceVolume(deviceId, volume);
       } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error);
+        this.fail(error);
       }
     },
 
@@ -264,7 +308,7 @@ export const useDeviceStore = defineStore('device', {
       try {
         await playDevice(deviceId);
       } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error);
+        this.fail(error);
       }
     },
 
@@ -272,7 +316,7 @@ export const useDeviceStore = defineStore('device', {
       try {
         await pauseDevice(deviceId);
       } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error);
+        this.fail(error);
       }
     },
 
@@ -282,7 +326,7 @@ export const useDeviceStore = defineStore('device', {
         this.testingDeviceId = null;
         this.testUrl = null;
       } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error);
+        this.fail(error);
       }
     },
 
@@ -290,7 +334,7 @@ export const useDeviceStore = defineStore('device', {
       try {
         return await getDeviceStatus(deviceId);
       } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error);
+        this.fail(error);
         return null;
       }
     },

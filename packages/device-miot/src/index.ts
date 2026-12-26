@@ -1,4 +1,5 @@
 export { MiotDeviceAdapter } from './adapter.js';
+export { exchangeServiceToken } from './auth.js';
 export { MinaClient } from './mina-client.js';
 export { MiotQrLogin } from './qr-login.js';
 export { withPlaybackParams } from './url.js';

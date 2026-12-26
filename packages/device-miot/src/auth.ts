@@ -38,16 +38,22 @@ export async function exchangeServiceToken(
     },
   });
   jar.setFromHeaders(response.headers);
+  if (response.status === 401) {
+    throw new Error('MI_ACCOUNT_EXPIRED');
+  }
+  if (!response.ok) {
+    throw new Error(`XIAOMI_HTTP_${response.status}`);
+  }
 
   const raw = await response.text();
   const data = parseXiaomiJson<ServiceLoginResponse>(raw);
   if (!data.location) {
-    throw new Error('小米账号服务未返回 serviceToken 重定向地址');
+    throw new Error('MI_ACCOUNT_EXPIRED');
   }
 
   const ssecurity = jar.get('ssecurity') ?? data.ssecurity;
   if (!ssecurity) {
-    throw new Error('小米账号服务未返回 ssecurity');
+    throw new Error('MI_ACCOUNT_EXPIRED');
   }
 
   const nonce = extractNonce(raw);
@@ -65,6 +71,12 @@ export async function exchangeServiceToken(
       },
     });
     jar.setFromHeaders(next.headers);
+    if (next.status === 401) {
+      throw new Error('MI_ACCOUNT_EXPIRED');
+    }
+    if (next.status >= 500) {
+      throw new Error(`XIAOMI_HTTP_${next.status}`);
+    }
     const redirect = locationHeader(next);
     if (!redirect) {
       break;
@@ -74,7 +86,7 @@ export async function exchangeServiceToken(
 
   const serviceToken = jar.get('serviceToken');
   if (!serviceToken) {
-    throw new Error('小米账号服务未返回 serviceToken');
+    throw new Error('MI_ACCOUNT_EXPIRED');
   }
 
   return {

@@ -8,7 +8,7 @@ export const MI_DEFAULT_SERVICE_SID = 'micoapi';
 export const MI_USER_AGENT =
   'Android-7.1.1-1.0.0-ONEPLUS A3010-136-{deviceId} APP/xiaomi.smarthome APPV/62830';
 
-export const MI_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+export const MI_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 export const MI_QR_TIMEOUT_MS = 25_000;
 export const MI_REQUEST_TIMEOUT_MS = 15_000;
 export const MI_DEFAULT_VOLUME = 30;

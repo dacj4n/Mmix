@@ -148,6 +148,45 @@ describe('MinaClient', () => {
     });
   });
 
+  it('does not treat the locally stored expiresAt as an auth failure', async () => {
+    const fetchMock = vi.fn(async () => okResponse());
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new MinaClient({
+      ...credentials,
+      services: {
+        micoapi: {
+          ...credentials.services.micoapi!,
+          expiresAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+        },
+      },
+    });
+
+    await client.setVolume('speaker-1', 10);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const call = readCall(fetchMock.mock.calls[0] as unknown[]);
+    expect(call.body.get('method')).toBe('player_set_volume');
+  });
+
+  it('throws MI_ACCOUNT_EXPIRED on HTTP 401 responses', async () => {
+    const fetchMock = vi.fn(async () => new Response('', { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new MinaClient(credentials);
+
+    await expect(client.setVolume('speaker-1', 10)).rejects.toThrow('MI_ACCOUNT_EXPIRED');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('throws MI_ACCOUNT_EXPIRED when ubus reports an auth error', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ code: 401, message: 'invalid serviceToken' }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new MinaClient(credentials);
+
+    await expect(client.seek('speaker-1', 1000)).rejects.toThrow('MI_ACCOUNT_EXPIRED');
+  });
+
   it('sends player_set_loop with the device loop value', async () => {
     const fetchMock = vi.fn(async () => okResponse());
     vi.stubGlobal('fetch', fetchMock);

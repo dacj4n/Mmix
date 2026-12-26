@@ -18,13 +18,32 @@ type MinaListResponse = {
 
 type UbusResponse = {
   code?: number;
+  message?: string;
   data?: {
     code?: number;
+    message?: string;
     info?: string | MinaStatusInfo;
   };
 };
 
 type MediaMessageBuilder = (media: string) => Record<string, unknown>;
+
+const AUTH_FAILURE_PATTERN =
+  /servicetoken|invalid token|token expired|unauthorized|not login|login expired|登录.*(失效|过期)|未登录/i;
+
+function looksLikeAuthFailure(payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object') {
+    return false;
+  }
+  const value = payload as { code?: unknown; message?: unknown; msg?: unknown };
+  if (Number(value.code) === 401) {
+    return true;
+  }
+  const text = [value.message, value.msg]
+    .filter((item): item is string => typeof item === 'string')
+    .join(' ');
+  return AUTH_FAILURE_PATTERN.test(text);
+}
 
 export class MinaClient {
   lastUbusResponse: unknown = null;
@@ -33,7 +52,7 @@ export class MinaClient {
 
   private get token() {
     const token = this.credentials.services.micoapi;
-    if (!token || Date.parse(token.expiresAt) <= Date.now()) {
+    if (!token?.serviceToken) {
       throw new Error('MI_ACCOUNT_EXPIRED');
     }
     return token;
@@ -57,7 +76,10 @@ export class MinaClient {
       throw new Error(`MINA_HTTP_${response.status}`);
     }
 
-    const data = (await response.json()) as MinaListResponse;
+    const data = (await response.json()) as MinaListResponse & { message?: string };
+    if (looksLikeAuthFailure(data)) {
+      throw new Error('MI_ACCOUNT_EXPIRED');
+    }
     if (data.code !== 0) {
       throw new Error('MINA_DEVICE_LIST_FAILED');
     }
@@ -102,6 +124,9 @@ export class MinaClient {
     }
 
     const data = (await response.json()) as UbusResponse;
+    if (looksLikeAuthFailure(data) || data.data?.code === 401) {
+      throw new Error('MI_ACCOUNT_EXPIRED');
+    }
     if (data.code !== 0 || (data.data?.code !== undefined && data.data.code !== 0)) {
       this.lastUbusResponse = { method, path, message, ok: false, response: data };
       throw new Error(`MINA_UBUS_FAILED_${data.data?.code ?? data.code ?? 'unknown'}`);

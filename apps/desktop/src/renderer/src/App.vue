@@ -10,10 +10,12 @@ import QueueDrawer from './components/QueueDrawer.vue';
 import WindowControls from './components/WindowControls.vue';
 import { useAppStore } from './stores/app';
 import { useAuthStore } from './stores/auth';
+import { useDeviceStore } from './stores/device';
 import { usePlayerStore } from './stores/player';
 
 const appStore = useAppStore();
 const auth = useAuthStore();
+const device = useDeviceStore();
 const player = usePlayerStore();
 const route = useRoute();
 const mainRef = ref<HTMLElement | null>(null);
@@ -38,6 +40,7 @@ const scrollbar = reactive({
   height: 0,
 });
 let hideScrollbarTimer: ReturnType<typeof setTimeout> | undefined;
+let xiaomiStatusTimer: number | undefined;
 let scrollbarDragging = false;
 let scrollbarTrackTop = 0;
 let scrollbarTrackHeight = 0;
@@ -204,6 +207,10 @@ watch(
   },
 );
 
+function handleWindowFocus(): void {
+  void device.syncXiaomiStatus();
+}
+
 onMounted(() => {
   window.addEventListener('resize', updateOnResize);
   window.addEventListener('mousemove', handleGlobalMouseMove);
@@ -214,9 +221,14 @@ onUnmounted(() => {
   window.removeEventListener('resize', updateOnResize);
   window.removeEventListener('mousemove', handleGlobalMouseMove);
   window.removeEventListener('keydown', handleGlobalKeydown);
+  window.removeEventListener('focus', handleWindowFocus);
   document.removeEventListener('mousemove', onScrollbarDrag);
   document.removeEventListener('mouseup', stopScrollbarDrag);
   clearTimeout(hideScrollbarTimer);
+  if (xiaomiStatusTimer !== undefined) {
+    window.clearInterval(xiaomiStatusTimer);
+    xiaomiStatusTimer = undefined;
+  }
 });
 
 function onHeaderDoubleClick(event: MouseEvent): void {
@@ -230,6 +242,9 @@ function onHeaderDoubleClick(event: MouseEvent): void {
 onMounted(() => {
   void appStore.refresh();
   void auth.bootstrap();
+  void device.syncXiaomiStatus(true);
+  xiaomiStatusTimer = window.setInterval(() => void device.syncXiaomiStatus(), 30_000);
+  window.addEventListener('focus', handleWindowFocus);
 });
 </script>
 

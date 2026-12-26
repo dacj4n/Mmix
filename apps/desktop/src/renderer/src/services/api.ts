@@ -504,8 +504,8 @@ export function pollXiaomiQr(
   return request(`/api/v1/auth/xiaomi/qr/${encodeURIComponent(sessionId)}`);
 }
 
-export function getXiaomiStatus(): Promise<XiaomiStatus> {
-  return request('/api/v1/auth/xiaomi/status');
+export function getXiaomiStatus(validate = false): Promise<XiaomiStatus> {
+  return request(validate ? '/api/v1/auth/xiaomi/status?validate=1' : '/api/v1/auth/xiaomi/status');
 }
 
 export function logoutXiaomi(): Promise<{ ok: true }> {

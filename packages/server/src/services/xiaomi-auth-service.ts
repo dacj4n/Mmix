@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { and, desc, eq } from 'drizzle-orm';
 import type { LoginStatus } from '@mmix/core';
 import { schema, type DatabaseHandle } from '@mmix/database';
-import { MiotQrLogin, type MiotCredentials } from '@mmix/device-miot';
+import { exchangeServiceToken, MiotQrLogin, type MiotCredentials } from '@mmix/device-miot';
 import type { SecretBox } from '../crypto/secret-box.js';
+
+const TOKEN_REFRESH_WINDOW_MS = 4 * 60 * 60 * 1000;
 
 export type XiaomiQrChallenge = {
   sessionId: string;
@@ -19,6 +21,7 @@ export type XiaomiStatus = {
 
 export class XiaomiAuthService {
   private readonly qrLogin = new MiotQrLogin();
+  private refreshPromise: Promise<MiotCredentials | null> | null = null;
 
   constructor(
     private readonly database: DatabaseHandle,
@@ -48,10 +51,14 @@ export class XiaomiAuthService {
       return { loggedIn: false };
     }
     const credentials = this.decrypt(account.encryptedPayload);
+    if (!credentials || (!credentials.services.micoapi?.serviceToken && !credentials.passToken)) {
+      this.logout();
+      return { loggedIn: false };
+    }
     return {
       loggedIn: true,
-      userId: credentials?.userId ?? account.providerUserId,
-      expiresAt: credentials?.services.micoapi?.expiresAt,
+      userId: credentials.userId ?? account.providerUserId,
+      expiresAt: credentials.services.micoapi?.expiresAt,
     };
   }
 
@@ -62,6 +69,70 @@ export class XiaomiAuthService {
   getCredentials(): MiotCredentials | null {
     const account = this.findAccount();
     return account ? this.decrypt(account.encryptedPayload) : null;
+  }
+
+  async ensureFreshCredentials(): Promise<MiotCredentials | null> {
+    const credentials = this.getCredentials();
+    if (!credentials) {
+      return null;
+    }
+    const service = credentials.services.micoapi;
+    if (service?.serviceToken && Number.isFinite(Date.parse(service.expiresAt))) {
+      if (Date.parse(service.expiresAt) - Date.now() > TOKEN_REFRESH_WINDOW_MS) {
+        return credentials;
+      }
+    }
+
+    const refreshed = await this.refreshCredentials();
+    if (refreshed) {
+      return refreshed;
+    }
+    // 网络波动导致续期失败时继续尝试旧凭据，只有账号被判定失效时才会退出登录。
+    return this.findAccount() ? credentials : null;
+  }
+
+  async refreshCredentials(): Promise<MiotCredentials | null> {
+    if (this.refreshPromise) {
+      return this.refreshPromise;
+    }
+    this.refreshPromise = this.doRefreshCredentials().finally(() => {
+      this.refreshPromise = null;
+    });
+    return this.refreshPromise;
+  }
+
+  private async doRefreshCredentials(): Promise<MiotCredentials | null> {
+    const account = this.findAccount();
+    if (!account) {
+      return null;
+    }
+    const current = this.decrypt(account.encryptedPayload);
+    if (!current?.passToken) {
+      this.logout();
+      return null;
+    }
+
+    try {
+      const service = await exchangeServiceToken(
+        current.passToken,
+        current.userId,
+        'micoapi',
+        current.deviceId,
+        current.cUserId,
+      );
+      const next: MiotCredentials = {
+        ...current,
+        services: { ...current.services, micoapi: service },
+      };
+      this.saveCredentials(next);
+      return next;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message === 'MI_ACCOUNT_EXPIRED') {
+        this.logout();
+      }
+      return null;
+    }
   }
 
   logout(): void {

@@ -27,6 +27,21 @@ export type NetworkInterface = {
   address: string;
 };
 
+const ACCOUNT_EXPIRED_PATTERN =
+  /MI_ACCOUNT_EXPIRED|serviceToken|invalid token|unauthorized|登录.*(失效|过期)|未登录/i;
+
+function isAccountExpiredText(message: string | undefined): boolean {
+  return typeof message === 'string' && ACCOUNT_EXPIRED_PATTERN.test(message);
+}
+
+function isAccountExpiredError(error: unknown): boolean {
+  if (error instanceof AppError) {
+    return error.code === 'ACCOUNT_EXPIRED';
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return isAccountExpiredText(message);
+}
+
 export class DeviceService {
   private readonly adapters = new Map<string, { adapter: MiotDeviceAdapter; token: string }>();
 
@@ -89,10 +104,6 @@ export class DeviceService {
 
   async testPlay(deviceId: string): Promise<{ url: string }> {
     const row = this.getDeviceRow(deviceId);
-    const credentials = this.xiaomi.getCredentials();
-    if (!credentials) {
-      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
-    }
 
     const token = createMediaToken(
       {
@@ -106,15 +117,20 @@ export class DeviceService {
     const url = `${this.mediaConfig().baseUrl}/media/test-tone/${token}`;
 
     try {
-      await this.createAdapter(credentials).play(row.providerDeviceId, {
-        deviceId: row.providerDeviceId,
-        url,
-        title: 'MMIX 连通性测试',
-        artist: 'MMIX',
-        durationMs: 8000,
-        volume: MI_DEFAULT_VOLUME,
-      });
+      await this.runWithXiaomi((adapter) =>
+        adapter.play(row.providerDeviceId, {
+          deviceId: row.providerDeviceId,
+          url,
+          title: 'MMIX 连通性测试',
+          artist: 'MMIX',
+          durationMs: 8000,
+          volume: MI_DEFAULT_VOLUME,
+        }),
+      );
     } catch (error) {
+      if (error instanceof AppError && error.code === 'ACCOUNT_EXPIRED') {
+        throw error;
+      }
       const message = error instanceof Error ? error.message : String(error);
       throw new AppError('CAST_FAILED', `音箱未能开始播放：${message}`, 502);
     }
@@ -124,24 +140,22 @@ export class DeviceService {
 
   async stop(deviceId: string): Promise<void> {
     const row = this.getDeviceRow(deviceId);
-    const credentials = this.xiaomi.getCredentials();
-    if (!credentials) {
-      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
+    try {
+      await this.runWithXiaomi((adapter) => adapter.stop(row.providerDeviceId));
+    } catch (error) {
+      throw this.toDeviceError(error, 'CAST_FAILED');
     }
-    await this.createAdapter(credentials).stop(row.providerDeviceId);
   }
 
   async playTrack(deviceId: string, request: Omit<PlayRequest, 'deviceId'>): Promise<void> {
     const row = this.getDeviceRow(deviceId);
-    const credentials = this.xiaomi.getCredentials();
-    if (!credentials) {
-      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
-    }
     try {
-      await this.createAdapter(credentials).play(row.providerDeviceId, {
-        ...request,
-        deviceId: row.providerDeviceId,
-      });
+      await this.runWithXiaomi((adapter) =>
+        adapter.play(row.providerDeviceId, {
+          ...request,
+          deviceId: row.providerDeviceId,
+        }),
+      );
     } catch (error) {
       throw this.toDeviceError(error, 'CAST_FAILED');
     }
@@ -153,34 +167,31 @@ export class DeviceService {
     value?: number,
   ): Promise<void> {
     const row = this.getDeviceRow(deviceId);
-    const credentials = this.xiaomi.getCredentials();
-    if (!credentials) {
-      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
-    }
-    const adapter = this.createAdapter(credentials);
     const providerDeviceId = row.providerDeviceId;
 
     try {
-      switch (command) {
-        case 'pause':
-          await adapter.pause(providerDeviceId);
-          return;
-        case 'resume':
-          await adapter.resume(providerDeviceId);
-          return;
-        case 'stop':
-          await adapter.stop(providerDeviceId);
-          return;
-        case 'seek':
-          await adapter.seek(providerDeviceId, value ?? 0);
-          return;
-        case 'volume':
-          await adapter.setVolume(providerDeviceId, value ?? MI_DEFAULT_VOLUME);
-          return;
-        case 'speed':
-          await adapter.setSpeed(providerDeviceId, value ?? 1);
-          return;
-      }
+      await this.runWithXiaomi(async (adapter) => {
+        switch (command) {
+          case 'pause':
+            await adapter.pause(providerDeviceId);
+            return;
+          case 'resume':
+            await adapter.resume(providerDeviceId);
+            return;
+          case 'stop':
+            await adapter.stop(providerDeviceId);
+            return;
+          case 'seek':
+            await adapter.seek(providerDeviceId, value ?? 0);
+            return;
+          case 'volume':
+            await adapter.setVolume(providerDeviceId, value ?? MI_DEFAULT_VOLUME);
+            return;
+          case 'speed':
+            await adapter.setSpeed(providerDeviceId, value ?? 1);
+            return;
+        }
+      });
     } catch (error) {
       throw this.toDeviceError(error, command === 'seek' ? 'SEEK_FAILED' : 'CAST_FAILED');
     }
@@ -188,12 +199,12 @@ export class DeviceService {
 
   async info(deviceId: string): Promise<MinaDeviceRaw | null> {
     const row = this.getDeviceRow(deviceId);
-    const credentials = this.xiaomi.getCredentials();
-    if (!credentials) {
-      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
+    let raw: MinaDeviceRaw | null;
+    try {
+      raw = await this.runWithXiaomi((adapter) => adapter.getDeviceInfo(row.providerDeviceId));
+    } catch (error) {
+      throw this.toDeviceError(error, 'CAST_FAILED');
     }
-
-    const raw = await this.createAdapter(credentials).getDeviceInfo(row.providerDeviceId);
     const model = raw?.model ?? raw?.hardware;
     if (model) {
       const upper = model.toUpperCase();
@@ -217,41 +228,82 @@ export class DeviceService {
 
   async setVolume(deviceId: string, volume: number): Promise<void> {
     const row = this.getDeviceRow(deviceId);
-    const credentials = this.xiaomi.getCredentials();
-    if (!credentials) {
-      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
+    try {
+      await this.runWithXiaomi((adapter) => adapter.setVolume(row.providerDeviceId, volume));
+    } catch (error) {
+      throw this.toDeviceError(error, 'CAST_FAILED');
     }
-    await this.createAdapter(credentials).setVolume(row.providerDeviceId, volume);
   }
 
   async play(deviceId: string): Promise<void> {
     const row = this.getDeviceRow(deviceId);
-    const credentials = this.xiaomi.getCredentials();
-    if (!credentials) {
-      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
+    try {
+      await this.runWithXiaomi((adapter) => adapter.resume(row.providerDeviceId));
+    } catch (error) {
+      throw this.toDeviceError(error, 'CAST_FAILED');
     }
-    await this.createAdapter(credentials).resume(row.providerDeviceId);
   }
 
   async pause(deviceId: string): Promise<void> {
     const row = this.getDeviceRow(deviceId);
-    const credentials = this.xiaomi.getCredentials();
-    if (!credentials) {
-      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
+    try {
+      await this.runWithXiaomi((adapter) => adapter.pause(row.providerDeviceId));
+    } catch (error) {
+      throw this.toDeviceError(error, 'CAST_FAILED');
     }
-    await this.createAdapter(credentials).pause(row.providerDeviceId);
   }
 
   async setMode(deviceId: string, mode: PlayMode): Promise<void> {
     const row = this.getDeviceRow(deviceId);
-    const credentials = this.xiaomi.getCredentials();
-    if (!credentials) {
-      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
-    }
     try {
-      await this.createAdapter(credentials).setMode(row.providerDeviceId, mode);
+      await this.runWithXiaomi((adapter) => adapter.setMode(row.providerDeviceId, mode));
     } catch (error) {
       throw this.toDeviceError(error, 'CAST_FAILED');
+    }
+  }
+
+  private accountExpiredError(): AppError {
+    return new AppError('ACCOUNT_EXPIRED', '小米账号登录已失效，请重新登录', 401);
+  }
+
+  private async runWithXiaomi<T>(action: (adapter: MiotDeviceAdapter) => Promise<T>): Promise<T> {
+    const credentials = await this.xiaomi.ensureFreshCredentials();
+    if (!credentials) {
+      if (this.xiaomi.getAccount()) {
+        throw new AppError('CAST_FAILED', '小米账号续期失败，请稍后重试', 502);
+      }
+      throw this.accountExpiredError();
+    }
+
+    try {
+      return await action(this.createAdapter(credentials));
+    } catch (error) {
+      if (!isAccountExpiredError(error)) {
+        throw error;
+      }
+      return this.retryWithRefreshedCredentials(action);
+    }
+  }
+
+  private async retryWithRefreshedCredentials<T>(
+    action: (adapter: MiotDeviceAdapter) => Promise<T>,
+  ): Promise<T> {
+    const refreshed = await this.xiaomi.refreshCredentials();
+    if (!refreshed) {
+      if (this.xiaomi.getAccount()) {
+        throw new AppError('CAST_FAILED', '小米账号续期失败，请稍后重试', 502);
+      }
+      throw this.accountExpiredError();
+    }
+
+    try {
+      return await action(this.createAdapter(refreshed));
+    } catch (error) {
+      if (isAccountExpiredError(error)) {
+        this.xiaomi.logout();
+        throw this.accountExpiredError();
+      }
+      throw error;
     }
   }
 
@@ -259,10 +311,10 @@ export class DeviceService {
     if (error instanceof AppError) {
       return error;
     }
-    const message = error instanceof Error ? error.message : String(error);
-    if (message === 'MI_ACCOUNT_EXPIRED') {
-      return new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
+    if (isAccountExpiredError(error)) {
+      return this.accountExpiredError();
     }
+    const message = error instanceof Error ? error.message : String(error);
     const detail = message.startsWith('CAST_FAILED')
       ? message.slice('CAST_FAILED'.length).replace(/^:\s*/, '')
       : message;
@@ -278,17 +330,17 @@ export class DeviceService {
   }
 
   async refresh(): Promise<Device[]> {
-    const credentials = this.xiaomi.getCredentials();
-    if (!credentials) {
-      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
-    }
     const account = this.xiaomi.getAccount();
     if (!account) {
-      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
+      throw this.accountExpiredError();
     }
 
-    const adapter = this.createAdapter(credentials);
-    const devices = await adapter.listDevices();
+    let devices: Device[];
+    try {
+      devices = await this.runWithXiaomi((adapter) => adapter.listDevices());
+    } catch (error) {
+      throw this.toDeviceError(error, 'CAST_FAILED');
+    }
     const now = new Date().toISOString();
 
     for (const device of devices) {
@@ -340,12 +392,17 @@ export class DeviceService {
       throw new AppError('DEVICE_OFFLINE', '设备不存在', 404);
     }
 
-    const credentials = this.xiaomi.getCredentials();
-    if (!credentials) {
-      throw new AppError('ACCOUNT_EXPIRED', '小米账号未登录或已过期', 401);
+    try {
+      return await this.runWithXiaomi(async (adapter) => {
+        const status = await adapter.getDeviceStatus(row.providerDeviceId);
+        if (status.state === 'error' && isAccountExpiredText(status.errorMessage)) {
+          throw new Error('MI_ACCOUNT_EXPIRED');
+        }
+        return status;
+      });
+    } catch (error) {
+      throw this.toDeviceError(error, 'CAST_FAILED');
     }
-
-    return this.createAdapter(credentials).getDeviceStatus(row.providerDeviceId);
   }
 
   private createAdapter(credentials: MiotCredentials): MiotDeviceAdapter {
